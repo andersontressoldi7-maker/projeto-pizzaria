@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import {
-  archiveProduct, createPickupOrder, listOrders, loadShop, saveExtra, saveProduct,
+  archiveProduct, createPickupOrder, listMyOrders, listOrders, loadShop, saveExtra, saveProduct,
   saveSettings, setProductAvailability, updateOrderStatus,
 } from "./shop.server";
 import { sql } from "./db.server";
@@ -131,3 +131,10 @@ export const createPickupOrderFn = createServerFn({ method: "POST" })
     })).min(1).max(20),
   }))
   .handler(async ({ data }) => createPickupOrder(data));
+
+// "Meus pedidos": o cliente manda os pares número + código guardados no celular.
+export const getMyOrdersFn = createServerFn({ method: "POST" })
+  .validator(z.object({
+    orders: z.array(z.object({ id: z.string().regex(/^\d{1,18}$/), code: z.string().regex(/^[a-f0-9]{32}$/) })).max(20),
+  }))
+  .handler(async ({ data }) => listMyOrders(data.orders));

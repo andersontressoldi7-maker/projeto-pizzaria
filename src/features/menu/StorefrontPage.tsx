@@ -8,6 +8,7 @@ import { ShopCatalog } from "./ShopCatalog";
 import { ProductConfigurator } from "./ProductConfigurator";
 import { OrderCart } from "./OrderCart";
 import { CheckoutDialog } from "./CheckoutDialog";
+import { rememberOrder } from "./my-orders-storage";
 import { priceItem, type CartItem, type ShopData, type ShopProduct } from "./shop-types";
 
 const CART_KEY = "pizzas-mg-cart-v1";
@@ -42,7 +43,10 @@ export function StorefrontPage({ shop }: { shop: ShopData }) {
   return <main className="site-shell">
     <MenuHeader />
     <MenuIntro />
-    <div className="flavor-strip" aria-hidden="true"><span>✦</span> FEITA PARA COMPARTILHAR <span>✦</span> SABOR EM CADA FATIA <span>✦</span> PIZZAS M&amp;G <span>✦</span></div>
+    <div className="flavor-strip" aria-hidden="true">
+      {/* Cada frase fica inteira na mesma linha; no celular elas quebram como blocos. */}
+      {["FEITA PARA COMPARTILHAR", "SABOR EM CADA FATIA", "PIZZAS M&G"].map((phrase) => <b key={phrase}><span>✦</span>{phrase}</b>)}<span>✦</span>
+    </div>
     {staleCount > 0 && <div className="cart-stale" role="status">Alguns itens salvos ficaram indisponíveis e não entram no total. <button type="button" onClick={() => setCart(priced.map(({ key, productId, sizeId, flavorIds, extraIds, quantity, note }) => ({ key, productId, sizeId, flavorIds, extraIds, quantity, note })))}>Remover indisponíveis</button></div>}
     <ShopCatalog shop={shop} onSelect={setSelected} onViewOrder={() => setCartOpen(true)} cartCount={count} />
     <section id="sobre" className="story-section" aria-labelledby="story-title">
@@ -62,6 +66,7 @@ export function StorefrontPage({ shop }: { shop: ShopData }) {
     {checkoutOpen && <CheckoutDialog open onClose={() => setCheckoutOpen(false)} items={priced} settings={shop.settings}
       onConfirm={async (form) => {
         const result = await createPickupOrderFn({ data: { ...form, items: cart.filter((item) => priced.some((price) => price.key === item.key)) } });
+        rememberOrder({ id: result.id, code: result.code });
         setCart([]);
         return result;
       }} />}

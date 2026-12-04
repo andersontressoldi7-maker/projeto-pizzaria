@@ -1,6 +1,8 @@
 import { sql } from "./db.server";
 import { priceItem, productGroup, type CartItem, type ShopCategory, type ShopData, type ShopExtra, type ShopHours, type ShopProduct, type ShopSettings, type ShopSize } from "@/features/menu/shop-types";
-import { storeStatus } from "@/features/menu/store-hours";
+import { randomBytes } from "node:crypto";
+import { checkPickupTime, describePickup, firstPickupTime, storeStatus } from "@/features/menu/store-hours";
+import { matchOwnedOrders } from "./my-orders";
 
 type ProductRow = { id: string; name: string; description: string; image_data_url: string | null; category_id: number; category_name: string; is_pizza: boolean; available: boolean; active: boolean };
 type PriceRow = { product_id: string; id: string; name: string; price: number; max_flavors: number };
@@ -159,12 +161,13 @@ export type PickupOrder = {
   createdAt: string;
 };
 
+// Pedidos antigos foram gravados com os itens como texto JSON dentro do jsonb; o CASE lê os dois formatos.
 export async function listOrders(): Promise<PickupOrder[]> {
   const schema = await sql()`SELECT to_regclass('public.pedidos_retirada') IS NOT NULL AS ready` as unknown as { ready: boolean }[];
   if (!schema[0]?.ready) return [];
   const rows = await sql()`SELECT id::text, cliente_nome AS name, cliente_telefone AS phone,
     retirada_em::text AS "pickupAt", retirada_tipo AS "pickupType", pagamento AS payment,
-    itens AS items, total::float8 AS total, status, criado_em::text AS "createdAt"
+    CASE WHEN jsonb_typeof(itens) = 'string' THEN (itens #>> '{}')::jsonb ELSE itens END AS items, total::float8 AS total, status, criado_em::text AS "createdAt"
     FROM pedidos_retirada ORDER BY criado_em DESC LIMIT 100`;
   return rows as PickupOrder[];
 }
@@ -188,24 +191,42 @@ export async function createPickupOrder(input: {
   const shop = await loadShop();
   const status = storeStatus(shop.settings);
   if (!status.configured || shop.settings.paused) throw new Error("A loja não está recebendo pedidos no momento.");
-  if (input.pickupType === "quanto_antes" && !status.open) throw new Error("A loja está fechada. Escolha um horário agendado.");
   let pickupAt: Date | null = null;
-  if (input.pickupType === "agendado") {
-    pickupAt = new Date(input.pickupAt ?? "");
-    const earliest = Date.now() + shop.settings.preparationMinutes * 60_000;
-    if (Number.isNaN(pickupAt.getTime()) || pickupAt.getTime() < earliest || pickupAt.getTime() > Date.now() + 30 * 86_400_000) {
-      throw new Error("Escolha uma retirada futura dentro de 30 dias e respeite o tempo de preparo.");
+  if (input.pickupType === "quanto_antes") {
+    // RF10: o preparo precisa terminar antes de a loja fechar; o horário calculado fica gravado.
+    const first = firstPickupTime(shop.settings);
+    if (!status.open || !first?.sameShift) {
+      throw new Error(first ? `Não dá mais tempo de preparar hoje. Agende a retirada: o primeiro horário é ${describePickup(first.at, shop.settings)}.`
+        : "A loja está fechada. Escolha um horário agendado.");
     }
-    if (!storeStatus(shop.settings, pickupAt).open) throw new Error("A loja não funciona nesse horário de retirada.");
+    pickupAt = first.at;
+  } else {
+    pickupAt = new Date(input.pickupAt ?? "");
+    const check = checkPickupTime(shop.settings, pickupAt);
+    if (check.status === "indisponivel") throw new Error(check.message);
   }
   const priced = input.items.map((item) => priceItem(item, shop));
   if (!priced.length || priced.length > 20 || priced.some((item) => !item)) throw new Error("Revise os itens do pedido.");
   const items = priced.filter((item) => item !== null);
   const total = Number(items.reduce((sum, item) => sum + item.lineTotal, 0).toFixed(2));
+  const code = randomBytes(16).toString("hex");
   const rows = await sql()`INSERT INTO pedidos_retirada
-    (cliente_nome, cliente_telefone, retirada_em, retirada_tipo, pagamento, itens, subtotal, total)
+    (cliente_nome, cliente_telefone, retirada_em, retirada_tipo, pagamento, itens, subtotal, total, codigo_acesso)
     VALUES (${input.name}, ${input.phone}, ${pickupAt?.toISOString() ?? null}::timestamptz,
-      ${input.pickupType}, ${input.payment}::tipo_pagamento, ${JSON.stringify(items)}::jsonb,
-      ${total}::numeric, ${total}::numeric) RETURNING id::text AS id` as unknown as { id: string }[];
-  return { id: String(rows[0]?.id), total };
+      ${input.pickupType}, ${input.payment}::tipo_pagamento, ${JSON.stringify(items)}::text::jsonb,
+      ${total}::numeric, ${total}::numeric, ${code}) RETURNING id::text AS id` as unknown as { id: string }[];
+  return { id: String(rows[0]?.id), total, code };
+}
+
+export type MyOrder = Omit<PickupOrder, "name" | "phone">;
+
+/** Pedidos do próprio cliente: só os que têm número E código secreto conferindo. Nunca devolve telefone. */
+export async function listMyOrders(requested: { id: string; code: string }[]): Promise<MyOrder[]> {
+  const ids = [...new Set(requested.map((entry) => entry.id))].filter((id) => /^\d+$/.test(id));
+  if (!ids.length) return [];
+  const rows = await sql()`SELECT id::text, codigo_acesso AS code, to_json(retirada_em) #>> '{}' AS "pickupAt",
+    retirada_tipo AS "pickupType", pagamento AS payment, CASE WHEN jsonb_typeof(itens) = 'string' THEN (itens #>> '{}')::jsonb ELSE itens END AS items, total::float8 AS total,
+    status, to_json(criado_em) #>> '{}' AS "createdAt"
+    FROM pedidos_retirada WHERE id = ANY(${ids}::bigint[]) ORDER BY criado_em DESC` as unknown as (MyOrder & { code: string | null })[];
+  return matchOwnedOrders(rows, requested).map(({ code: _code, ...order }) => order);
 }
