@@ -161,12 +161,13 @@ export type PickupOrder = {
   createdAt: string;
 };
 
+// Pedidos antigos foram gravados com os itens como texto JSON dentro do jsonb; o CASE lê os dois formatos.
 export async function listOrders(): Promise<PickupOrder[]> {
   const schema = await sql()`SELECT to_regclass('public.pedidos_retirada') IS NOT NULL AS ready` as unknown as { ready: boolean }[];
   if (!schema[0]?.ready) return [];
   const rows = await sql()`SELECT id::text, cliente_nome AS name, cliente_telefone AS phone,
     retirada_em::text AS "pickupAt", retirada_tipo AS "pickupType", pagamento AS payment,
-    itens AS items, total::float8 AS total, status, criado_em::text AS "createdAt"
+    CASE WHEN jsonb_typeof(itens) = 'string' THEN (itens #>> '{}')::jsonb ELSE itens END AS items, total::float8 AS total, status, criado_em::text AS "createdAt"
     FROM pedidos_retirada ORDER BY criado_em DESC LIMIT 100`;
   return rows as PickupOrder[];
 }
@@ -205,7 +206,7 @@ export async function createPickupOrder(input: {
   const rows = await sql()`INSERT INTO pedidos_retirada
     (cliente_nome, cliente_telefone, retirada_em, retirada_tipo, pagamento, itens, subtotal, total, codigo_acesso)
     VALUES (${input.name}, ${input.phone}, ${pickupAt?.toISOString() ?? null}::timestamptz,
-      ${input.pickupType}, ${input.payment}::tipo_pagamento, ${JSON.stringify(items)}::jsonb,
+      ${input.pickupType}, ${input.payment}::tipo_pagamento, ${JSON.stringify(items)}::text::jsonb,
       ${total}::numeric, ${total}::numeric, ${code}) RETURNING id::text AS id` as unknown as { id: string }[];
   return { id: String(rows[0]?.id), total, code };
 }
@@ -217,7 +218,7 @@ export async function listMyOrders(requested: { id: string; code: string }[]): P
   const ids = [...new Set(requested.map((entry) => entry.id))].filter((id) => /^\d+$/.test(id));
   if (!ids.length) return [];
   const rows = await sql()`SELECT id::text, codigo_acesso AS code, retirada_em::text AS "pickupAt",
-    retirada_tipo AS "pickupType", pagamento AS payment, itens AS items, total::float8 AS total,
+    retirada_tipo AS "pickupType", pagamento AS payment, CASE WHEN jsonb_typeof(itens) = 'string' THEN (itens #>> '{}')::jsonb ELSE itens END AS items, total::float8 AS total,
     status, criado_em::text AS "createdAt"
     FROM pedidos_retirada WHERE id = ANY(${ids}::bigint[]) ORDER BY criado_em DESC` as unknown as (MyOrder & { code: string | null })[];
   return matchOwnedOrders(rows, requested).map(({ code: _code, ...order }) => order);
