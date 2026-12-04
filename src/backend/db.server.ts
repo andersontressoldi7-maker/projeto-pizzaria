@@ -25,11 +25,24 @@ async function initializeDatabase() {
 
   const seedPath = resolve(process.cwd(), "db/seed.sql");
   const migrationPath = resolve(process.cwd(), "db/001-cardapio-e-retirada.sql");
-  if (!existsSync(seedPath) || !existsSync(migrationPath)) {
+  const demoPath = resolve(process.cwd(), "db/002-demo-data.sql");
+  if (!existsSync(seedPath) || !existsSync(migrationPath) || !existsSync(demoPath)) {
     throw new Error("Arquivos de inicialização do banco não encontrados em db/.");
   }
   await db.file(seedPath);
   await db.file(migrationPath);
+  await db.file(demoPath);
+  // Fill missing starter photos on existing databases without replacing admin uploads.
+  await db`UPDATE produto_config SET imagem = CASE
+      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Margherita' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1579751626657-72bc17010498?auto=format&fit=crop&w=900&q=80'
+      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Calabresa' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1628840042765-356cda07504e?auto=format&fit=crop&w=900&q=80'
+      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Portuguesa' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1571407970349-bc81e7e96d47?auto=format&fit=crop&w=900&q=80'
+      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Quatro Queijos' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1571407970349-bc81e7e96d47?auto=format&fit=crop&w=900&q=80'
+      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Burrata & Tomate' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1593560708920-61dd98c46a4e?auto=format&fit=crop&w=900&q=80'
+      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Defumada' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1513104890138-7c749659a591?auto=format&fit=crop&w=900&q=80'
+      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Fungos & Trufa' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1579751626657-72bc17010498?auto=format&fit=crop&w=900&q=80'
+      ELSE imagem END
+    WHERE imagem IS NULL`;
   await db`CREATE TABLE IF NOT EXISTS app_initial_seed (id SMALLINT PRIMARY KEY CHECK (id = 1))`;
   const firstRun = await db`INSERT INTO app_initial_seed (id) VALUES (1) ON CONFLICT (id) DO NOTHING RETURNING id`;
   if (!firstRun.length) return;
@@ -39,13 +52,6 @@ async function initializeDatabase() {
       ('Borda de Catupiry', 9.00::numeric), ('Borda de Cheddar', 8.00::numeric), ('Azeitonas extras', 3.00::numeric)
     ) AS dados(nome, preco)
     WHERE NOT EXISTS (SELECT 1 FROM adicionais existente WHERE existente.nome = dados.nome)`;
-  await db`UPDATE produto_config SET imagem = CASE
-      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Margherita' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1579751626657-72bc17010498?auto=format&fit=crop&w=900&q=80'
-      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Calabresa' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1628840042765-356cda07504e?auto=format&fit=crop&w=900&q=80'
-      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Quatro Queijos' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1571407970349-bc81e7e96d47?auto=format&fit=crop&w=900&q=80'
-      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Burrata & Tomate' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1593560708920-61dd98c46a4e?auto=format&fit=crop&w=900&q=80'
-      ELSE imagem END
-    WHERE imagem IS NULL`;
   await db`UPDATE horarios_loja SET ativo = TRUE, abre = '18:00', fecha = '23:00'
     WHERE dia_semana BETWEEN 0 AND 6 AND ativo = FALSE`;
 }
