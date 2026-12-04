@@ -1,0 +1,180 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useEffect, useState, type FormEvent } from "react";
+import {
+  archiveProductFn, getAdminDashboard, saveExtraFn, saveProductFn, saveSettingsFn, saveSizeFn,
+  setAvailabilityFn, updateOrderStatusFn,
+} from "@/backend/shop.functions";
+import { money, type ShopProduct, type ShopSettings } from "@/features/menu/shop-types";
+import { prepareProductImage } from "@/features/menu/product-image";
+
+export const Route = createFileRoute("/admin")({
+  head: () => ({ meta: [{ title: "Administração | Pizzas M&G" }] }),
+  component: AdminPage,
+});
+
+type Dashboard = Awaited<ReturnType<typeof getAdminDashboard>>;
+type Tab = "pedidos" | "produtos" | "horarios" | "dashboard";
+type ProductForm = { id?: string | undefined; name: string; description: string; imageDataUrl: string | null; categoryId: number; available: boolean; prices: Record<string, string> };
+const PASSWORD_KEY = "pizzas-mg-admin";
+const dayNames = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
+const statusNames: Record<string, string> = {
+  recebido: "Recebido", confirmado: "Confirmado", em_preparo: "Em preparação",
+  pronto: "Pronto", concluido: "Concluído", cancelado: "Cancelado",
+};
+const nextStatus: Record<string, { value: "confirmado" | "em_preparo" | "pronto" | "concluido"; label: string } | undefined> = {
+  recebido: { value: "confirmado", label: "Confirmar pedido" },
+  confirmado: { value: "em_preparo", label: "Iniciar preparo" },
+  em_preparo: { value: "pronto", label: "Marcar como pronto" },
+  pronto: { value: "concluido", label: "Concluir pedido" },
+};
+
+function AdminPage() {
+  const [password, setPassword] = useState("");
+  const [dashboard, setDashboard] = useState<Dashboard | null>(null);
+  const [tab, setTab] = useState<Tab>("pedidos");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [settings, setSettings] = useState<ShopSettings | null>(null);
+  const [productForm, setProductForm] = useState<ProductForm | null>(null);
+  const [extraForm, setExtraForm] = useState({ id: undefined as number | undefined, name: "", price: "", available: true });
+  const [sizeLimits, setSizeLimits] = useState<Record<string, number>>({});
+  const [orderFilter, setOrderFilter] = useState("andamento");
+
+  async function refresh(pass = password) {
+    const result = await getAdminDashboard({ data: { password: pass } });
+    setDashboard(result);
+    setSizeLimits(Object.fromEntries(result.sizes.map((size) => [size.id, size.maxFlavors])));
+    setSettings({ ...result.shop.settings, hours: result.shop.settings.hours.length
+      ? result.shop.settings.hours.map((hour) => ({ ...hour, opensAt: hour.opensAt?.slice(0, 5) ?? null, closesAt: hour.closesAt?.slice(0, 5) ?? null }))
+      : dayNames.map((_, weekday) => ({ weekday, enabled: false, opensAt: null, closesAt: null })) });
+    return result;
+  }
+
+  useEffect(() => {
+    const saved = sessionStorage.getItem(PASSWORD_KEY);
+    if (!saved) return;
+    setPassword(saved);
+    refresh(saved).catch(() => sessionStorage.removeItem(PASSWORD_KEY));
+  }, []);
+
+  async function login(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setError(""); setBusy(true);
+    try { await refresh(password); sessionStorage.setItem(PASSWORD_KEY, password); }
+    catch { setError("Senha incorreta ou banco ainda não configurado."); }
+    finally { setBusy(false); }
+  }
+
+  async function run(action: () => Promise<unknown>) {
+    setError(""); setBusy(true);
+    try { await action(); await refresh(); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "Não foi possível salvar."); }
+    finally { setBusy(false); }
+  }
+
+  function editProduct(product?: ShopProduct) {
+    const prices: Record<string, string> = {};
+    for (const size of product?.sizes ?? []) prices[size.id] = String(size.price).replace(".", ",");
+    setProductForm({ id: product?.id, name: product?.name ?? "", description: product?.description ?? "", imageDataUrl: product?.imageDataUrl ?? null,
+      categoryId: product?.categoryId ?? dashboard?.shop.categories[0]?.id ?? 0,
+      available: product?.available ?? true, prices });
+  }
+
+  async function submitProduct(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!productForm || !dashboard) return;
+    const prices = Object.entries(productForm.prices).filter(([, value]) => value.trim()).map(([sizeId, value]) => ({ sizeId, price: Number(value.replace(",", ".")) }));
+    if (!prices.length || prices.some((price) => !Number.isFinite(price.price) || price.price <= 0)) { setError("Informe pelo menos um preço válido."); return; }
+    const category = dashboard.shop.categories.find((option) => option.id === productForm.categoryId);
+    await run(async () => {
+      await saveProductFn({ data: { password, id: productForm.id, name: productForm.name,
+        description: productForm.description, imageDataUrl: productForm.imageDataUrl, categoryId: productForm.categoryId,
+        isPizza: category?.group !== "bebidas", available: productForm.available, prices } });
+      setProductForm(null);
+    });
+  }
+
+  async function submitExtra(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const price = Number(extraForm.price.replace(",", "."));
+    if (!Number.isFinite(price) || price < 0) { setError("Preço inválido."); return; }
+    await run(async () => {
+      await saveExtraFn({ data: { password, id: extraForm.id, name: extraForm.name, price, available: extraForm.available } });
+      setExtraForm({ id: undefined, name: "", price: "", available: true });
+    });
+  }
+
+  async function submitSettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!settings) return;
+    await run(() => saveSettingsFn({ data: { password, preparationMinutes: settings.preparationMinutes,
+      pickupStartsAt: settings.pickupStartsAt || null, paused: settings.paused,
+      hours: settings.hours.map((hour) => ({ ...hour, opensAt: hour.opensAt || null, closesAt: hour.closesAt || null })) } }));
+  }
+
+  const orders = dashboard?.orders ?? [];
+  const filteredOrders = orders.filter((order) => {
+    if (orderFilter === "andamento") return !["concluido", "cancelado"].includes(order.status);
+    if (orderFilter === "agendados") return order.pickupType === "agendado" && !["concluido", "cancelado"].includes(order.status);
+    if (orderFilter === "todos") return true;
+    return order.status === orderFilter;
+  });
+
+  return <main className="admin-page"><header className="admin-header"><Link to="/" className="admin-brand">Pizzas M&amp;G</Link><Link to="/">Ver cardápio</Link>
+    {dashboard && <button type="button" onClick={() => { sessionStorage.removeItem(PASSWORD_KEY); setDashboard(null); setPassword(""); }}>Sair</button>}</header>
+    {!dashboard ? <section className="admin-login"><span className="section-eyebrow">ÁREA RESTRITA</span><h1>Entrar na administração</h1>
+      <p>Use a senha de administrador configurada para esta loja.</p><form onSubmit={login}><label>Senha<input type="password" required value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" /></label>
+        {error && <p role="alert" className="admin-error">{error}</p>}<button className="shop-primary-button" disabled={busy}>Entrar</button></form></section>
+    : <div className="admin-main"><div className="admin-title-row"><div><span className="section-eyebrow">PAINEL DA LOJA</span><h1>Administração</h1></div><button type="button" onClick={() => run(async () => {})} disabled={busy}>Atualizar dados</button></div>
+      <div className="admin-tabs" role="tablist" aria-label="Áreas da administração">
+        {(["pedidos", "produtos", "horarios", "dashboard"] as const).map((item) => <button key={item} type="button" role="tab" aria-selected={tab === item} className={tab === item ? "active" : ""} onClick={() => setTab(item)}>{item === "horarios" ? "Horários e preparo" : item === "dashboard" ? "Resumo" : item.charAt(0).toUpperCase() + item.slice(1)}</button>)}
+      </div>
+      {!dashboard.setupComplete && <p role="status" className="admin-error">Falta preparar o banco local para salvar horários e pedidos. Execute <code>db/001-cardapio-e-retirada.sql</code> com a conexão administradora do PostgreSQL.</p>}
+      {error && <p role="alert" className="admin-error">{error}</p>}
+      {tab === "pedidos" && <section className="admin-content"><div className="admin-filter-tabs">{([
+        ["andamento", "Em andamento"], ["agendados", "Encomendas e agendados"], ["concluido", "Concluídos"], ["cancelado", "Cancelados"], ["todos", "Todos"],
+      ] as const).map(([id, label]) => <button type="button" key={id} className={orderFilter === id ? "active" : ""} onClick={() => setOrderFilter(id)}>{label} <span>{orders.filter((order) => id === "todos" || id === "andamento" && !["concluido", "cancelado"].includes(order.status) || id === "agendados" && order.pickupType === "agendado" || order.status === id).length}</span></button>)}</div>
+        {filteredOrders.length ? <div className="admin-order-grid">{filteredOrders.map((order) => <article className="admin-order-card" key={order.id}><div className="admin-order-heading"><h3>#{order.id}</h3><span className={`order-status status-${order.status}`}>{statusNames[order.status]}</span></div>
+          <p>{order.name} · {order.phone}</p><small>Feito em {new Date(order.createdAt).toLocaleString("pt-BR")}</small>
+          <div className="admin-order-lines">{order.items.map((item, index) => item && <div key={index}><span>{item.quantity}× {item.label} — {item.flavors.join(" / ")}{item.extras.length ? ` · ${item.extras.join(", ")}` : ""}</span><strong>{money(item.lineTotal)}</strong>{item.note && <small>Obs.: {item.note}</small>}</div>)}</div>
+          <p className="admin-order-total"><strong>{money(order.total)}</strong> · {order.payment.replaceAll("_", " ")} · {order.pickupType === "agendado" && order.pickupAt ? `retirada ${new Date(order.pickupAt).toLocaleString("pt-BR")}` : "o quanto antes"}</p>
+          <div className="admin-order-actions">{order.status !== "cancelado" && order.status !== "concluido" && <button type="button" className="admin-cancel" disabled={busy} onClick={() => { if (confirm(`Cancelar pedido #${order.id}?`)) run(() => updateOrderStatusFn({ data: { password, id: order.id, expected: order.status, next: "cancelado" } })); }}>Cancelar</button>}
+            {nextStatus[order.status] && <button type="button" className="shop-primary-button" disabled={busy} onClick={() => run(() => updateOrderStatusFn({ data: { password, id: order.id, expected: order.status, next: nextStatus[order.status]!.value } }))}>{nextStatus[order.status]?.label}</button>}</div>
+        </article>)}</div> : <p className="admin-empty">Nenhum pedido nesta lista.</p>}</section>}
+      {tab === "produtos" && <section className="admin-content"><div className="admin-section-title"><h2>Produtos e preços</h2><button type="button" className="shop-primary-button" onClick={() => editProduct()}>Novo produto</button></div>
+        <p>Altere os preços por tamanho, a disponibilidade e os produtos que aparecem no cardápio.</p>
+        {productForm && <form className="admin-editor" onSubmit={submitProduct}><h3>{productForm.id ? "Editar produto" : "Novo produto"}</h3><div className="admin-form-grid"><label>Nome<input required maxLength={100} value={productForm.name} onChange={(event) => setProductForm({ ...productForm, name: event.target.value })} /></label>
+          <label>Categoria<select value={productForm.categoryId} onChange={(event) => setProductForm({ ...productForm, categoryId: Number(event.target.value), prices: {} })}>{dashboard.shop.categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label></div>
+          <label>Descrição<textarea maxLength={500} value={productForm.description} onChange={(event) => setProductForm({ ...productForm, description: event.target.value })} /></label>
+          <div className="admin-image-field">
+            <div className="admin-image-preview">{productForm.imageDataUrl ? <img src={productForm.imageDataUrl} alt="Prévia do produto" /> : <span>Sem imagem</span>}</div>
+            <div className="admin-image-controls">
+              <strong>Foto do produto</strong><p>Escolha JPG, PNG ou WebP. A imagem será otimizada antes de salvar.</p>
+              <label className="admin-image-pick">Escolher imagem<input type="file" accept="image/jpeg,image/png,image/webp" onChange={async (event) => {
+                const file = event.target.files?.[0];
+                if (!file) return;
+                try { setError(""); const imageDataUrl = await prepareProductImage(file); setProductForm((current) => current ? { ...current, imageDataUrl } : null); }
+                catch (cause) { setError(cause instanceof Error ? cause.message : "Não foi possível abrir a imagem."); }
+                event.target.value = "";
+              }} /></label>
+              {productForm.imageDataUrl && <button type="button" className="admin-image-remove" onClick={() => setProductForm({ ...productForm, imageDataUrl: null })}>Remover imagem</button>}
+            </div>
+          </div>
+          <div className="admin-price-grid">{dashboard.sizes.filter((size) => dashboard.shop.categories.find((category) => category.id === productForm.categoryId)?.group === "bebidas" ? size.name === "Único" : size.name !== "Único").map((size) => <label key={size.id}>Preço · {size.name}<input inputMode="decimal" placeholder="Não cadastrado" value={productForm.prices[size.id] ?? ""} onChange={(event) => setProductForm({ ...productForm, prices: { ...productForm.prices, [size.id]: event.target.value } })} /></label>)}</div>
+          <label className="admin-check"><input type="checkbox" checked={productForm.available} onChange={(event) => setProductForm({ ...productForm, available: event.target.checked })} /> Disponível para pedidos</label>
+          <div className="admin-form-actions"><button type="button" className="shop-outline-button" onClick={() => setProductForm(null)}>Cancelar</button><button className="shop-primary-button" disabled={busy}>Salvar produto</button></div></form>}
+        <div className="admin-product-list">{dashboard.shop.products.filter((product) => product.active).map((product) => <div key={product.id} className="admin-product-row"><div><strong>{product.name}</strong><small>{product.categoryName} · {product.sizes.map((size) => `${size.name}: ${money(size.price)}`).join(" · ") || "sem preço"}</small></div>
+          <span className={`availability ${product.available ? "available" : "unavailable"}`}>{product.available ? "Disponível" : "Indisponível"}</span><div className="admin-product-actions"><button type="button" onClick={() => editProduct(product)}>Editar</button><button type="button" disabled={busy} onClick={() => run(() => setAvailabilityFn({ data: { password, id: product.id, available: !product.available } }))}>{product.available ? "Indisponibilizar" : "Disponibilizar"}</button><button type="button" disabled={busy} onClick={() => { if (confirm(`Retirar ${product.name} do cardápio?`)) run(() => archiveProductFn({ data: { password, id: product.id } })); }}>Retirar</button></div></div>)}</div>
+        <div className="admin-extras"><h2>Tamanhos e sabores</h2><p>Defina quantos sabores podem ser combinados em cada tamanho.</p><div className="admin-product-list">{dashboard.sizes.filter((size) => size.name !== "Único").map((size) => <div className="admin-product-row" key={size.id}><strong>{size.name}</strong><label>Máximo de sabores<input type="number" min={1} max={4} value={sizeLimits[size.id] ?? size.maxFlavors} onChange={(event) => setSizeLimits({ ...sizeLimits, [size.id]: Number(event.target.value) })} /></label><button type="button" disabled={busy} onClick={() => run(() => saveSizeFn({ data: { password, id: size.id, maxFlavors: sizeLimits[size.id] ?? size.maxFlavors } }))}>Salvar</button></div>)}</div></div>
+        <div className="admin-extras"><h2>Adicionais</h2><div className="admin-product-list">{dashboard.shop.extras.map((extra) => <div className="admin-product-row" key={extra.id}><div><strong>{extra.name}</strong><small>{money(extra.price)} · {extra.available ? "disponível" : "indisponível"}</small></div><button type="button" onClick={() => setExtraForm({ id: extra.id, name: extra.name, price: String(extra.price).replace(".", ","), available: extra.available })}>Editar</button></div>)}</div>
+          <form className="admin-editor" onSubmit={submitExtra}><h3>{extraForm.id ? "Editar adicional" : "Novo adicional"}</h3><div className="admin-form-grid"><label>Nome<input required value={extraForm.name} onChange={(event) => setExtraForm({ ...extraForm, name: event.target.value })} /></label><label>Preço<input required inputMode="decimal" value={extraForm.price} onChange={(event) => setExtraForm({ ...extraForm, price: event.target.value })} /></label></div><label className="admin-check"><input type="checkbox" checked={extraForm.available} onChange={(event) => setExtraForm({ ...extraForm, available: event.target.checked })} /> Disponível</label><button className="shop-primary-button" disabled={busy}>Salvar adicional</button></form></div>
+      </section>}
+      {tab === "horarios" && settings && <section className="admin-content"><form className="admin-editor" onSubmit={submitSettings}><h2>Horários e preparo</h2><p>O aviso de aberto ou fechado usa o fuso de São Paulo e os horários abaixo.</p>
+        <div className="admin-form-grid"><label>Preparo mínimo (minutos)<input type="number" min={0} max={240} value={settings.preparationMinutes} onChange={(event) => setSettings({ ...settings, preparationMinutes: Number(event.target.value) })} /></label><label>Retirada a partir de<input type="time" value={settings.pickupStartsAt ?? ""} onChange={(event) => setSettings({ ...settings, pickupStartsAt: event.target.value || null })} /></label></div>
+        <label className="admin-check"><input type="checkbox" checked={settings.paused} onChange={(event) => setSettings({ ...settings, paused: event.target.checked })} /> Pausar novos pedidos manualmente</label>
+        <div className="admin-hours-list">{settings.hours.map((hour) => <div key={hour.weekday} className="admin-hours-row"><label className="admin-check"><input type="checkbox" checked={hour.enabled} onChange={(event) => setSettings({ ...settings, hours: settings.hours.map((item) => item.weekday === hour.weekday ? { ...item, enabled: event.target.checked } : item) })} /> {dayNames[hour.weekday]}</label>
+          <label>Abre<input type="time" disabled={!hour.enabled} value={hour.opensAt ?? ""} onChange={(event) => setSettings({ ...settings, hours: settings.hours.map((item) => item.weekday === hour.weekday ? { ...item, opensAt: event.target.value || null } : item) })} /></label><label>Fecha<input type="time" disabled={!hour.enabled} value={hour.closesAt ?? ""} onChange={(event) => setSettings({ ...settings, hours: settings.hours.map((item) => item.weekday === hour.weekday ? { ...item, closesAt: event.target.value || null } : item) })} /></label></div>)}</div>
+        <button className="shop-primary-button" disabled={busy}>Salvar horários</button></form></section>}
+      {tab === "dashboard" && <section className="admin-content"><div className="admin-stats"><div><span>Pedidos recentes</span><strong>{orders.length}</strong></div><div><span>Em andamento</span><strong>{orders.filter((order) => !["concluido", "cancelado"].includes(order.status)).length}</strong></div><div><span>Produtos ativos</span><strong>{dashboard.shop.products.filter((product) => product.active).length}</strong></div><div><span>Faturamento dos concluídos</span><strong>{money(orders.filter((order) => order.status === "concluido").reduce((sum, order) => sum + order.total, 0))}</strong></div></div><p>Resumo dos últimos 100 pedidos registrados no site.</p></section>}
+    </div>}
+  </main>;
+}
