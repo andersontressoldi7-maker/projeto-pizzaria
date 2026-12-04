@@ -17,22 +17,30 @@ function localClock(now: Date, timezone: string) {
   return { weekday, minute: Number(part("hour")) * 60 + Number(part("minute")) };
 }
 
+/** Aberto neste dia da semana e minuto do dia? Considera expediente que passa da meia-noite. */
+function openState(settings: ShopSettings, weekday: number, minute: number) {
+  const today = settings.hours.find((entry) => entry.weekday === weekday);
+  const yesterday = settings.hours.find((entry) => entry.weekday === (weekday + 6) % 7);
+  const todayOpen = minutes(today?.opensAt ?? null);
+  const todayClose = minutes(today?.closesAt ?? null);
+  const yesterdayOpen = minutes(yesterday?.opensAt ?? null);
+  const yesterdayClose = minutes(yesterday?.closesAt ?? null);
+  const inToday = Boolean(today?.enabled && todayOpen >= 0 && (
+    todayClose > todayOpen ? minute >= todayOpen && minute < todayClose : minute >= todayOpen
+  ));
+  const fromYesterday = Boolean(yesterday?.enabled && yesterdayClose >= 0 && yesterdayClose < yesterdayOpen && minute < yesterdayClose);
+  return { inToday, fromYesterday };
+}
+
 export function storeStatus(settings: ShopSettings, now = new Date()) {
   const configured = settings.hours.some((entry) => entry.enabled && entry.opensAt && entry.closesAt);
   if (!configured) return { open: false, configured: false, text: "Horários ainda não configurados" };
   if (settings.paused) return { open: false, configured: true, text: "Pedidos pausados pela loja" };
 
   const clock = localClock(now, settings.timezone);
+  const { inToday, fromYesterday } = openState(settings, clock.weekday, clock.minute);
   const today = settings.hours.find((entry) => entry.weekday === clock.weekday);
   const yesterday = settings.hours.find((entry) => entry.weekday === (clock.weekday + 6) % 7);
-  const todayOpen = minutes(today?.opensAt ?? null);
-  const todayClose = minutes(today?.closesAt ?? null);
-  const yesterdayOpen = minutes(yesterday?.opensAt ?? null);
-  const yesterdayClose = minutes(yesterday?.closesAt ?? null);
-  const inToday = Boolean(today?.enabled && todayOpen >= 0 && (
-    todayClose > todayOpen ? clock.minute >= todayOpen && clock.minute < todayClose : clock.minute >= todayOpen
-  ));
-  const fromYesterday = Boolean(yesterday?.enabled && yesterdayClose >= 0 && yesterdayClose < yesterdayOpen && clock.minute < yesterdayClose);
   if (inToday || fromYesterday) {
     const closing = fromYesterday ? yesterday?.closesAt : today?.closesAt;
     const pickup = settings.pickupStartsAt ? ` · retirada a partir das ${settings.pickupStartsAt.slice(0, 5)}` : "";
@@ -75,6 +83,46 @@ export function checkPickupTime(settings: ShopSettings, pickupAt: Date, now = ne
   if (storeStatus(settings, pickupAt).open) return { status: "ok", message: "" };
   if (localDay(pickupAt, settings.timezone) === localDay(now, settings.timezone)) return { status: "indisponivel", message: UNAVAILABLE };
   return { status: "encomenda", message: OUT_OF_HOURS_ORDER };
+}
+
+export type FirstPickup = { at: Date; sameShift: boolean };
+
+/**
+ * RF10: primeiro horário possível de retirada. É o pedido + preparo, desde que a
+ * loja siga aberta até lá (o minuto do fechamento já não vale). Se fechar antes,
+ * ou se estiver fechada agora, conta o preparo a partir da próxima abertura.
+ * sameShift = dá para preparar no expediente atual ("o quanto antes").
+ * Anda minuto a minuto no relógio da loja; supõe fuso sem horário de verão nos
+ * próximos 8 dias (São Paulo não tem desde 2019).
+ */
+export function firstPickupTime(settings: ShopSettings, now = new Date()): FirstPickup | null {
+  if (settings.paused || !settings.hours.some((entry) => entry.enabled && entry.opensAt && entry.closesAt)) return null;
+  const base = Math.ceil(now.getTime() / 60_000) * 60_000;
+  const start = localClock(new Date(base), settings.timezone);
+  const startsAt = minutes(settings.pickupStartsAt);
+  let readyAt: number | null = null;
+  let crossedClosed = false;
+  for (let step = 0; step <= 8 * 1440; step++) {
+    const total = start.minute + step;
+    const weekday = (start.weekday + Math.floor(total / 1440)) % 7;
+    const minute = total % 1440;
+    const { inToday, fromYesterday } = openState(settings, weekday, minute);
+    if (!inToday && !fromYesterday) { readyAt = null; crossedClosed = true; continue; }
+    readyAt ??= step + settings.preparationMinutes;
+    const pickupWindowOk = startsAt < 0 || minute >= startsAt || minute < DAWN_ENDS_AT;
+    if (step >= readyAt && pickupWindowOk) return { at: new Date(base + step * 60_000), sameShift: !crossedClosed };
+  }
+  return null;
+}
+
+const shortWeekdays = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+
+/** "hoje às 20:00", "amanhã às 18:40", "sábado às 18:40" no relógio da loja. */
+export function describePickup(at: Date, settings: ShopSettings, now = new Date()) {
+  const time = new Intl.DateTimeFormat("pt-BR", { timeZone: settings.timezone, hour: "2-digit", minute: "2-digit" }).format(at);
+  const days = Math.round((Date.parse(localDay(at, settings.timezone)) - Date.parse(localDay(now, settings.timezone))) / 86_400_000);
+  const day = days === 0 ? "hoje" : days === 1 ? "amanhã" : shortWeekdays[localClock(at, settings.timezone).weekday];
+  return `${day} às ${time}`;
 }
 
 export function shopLocalDateTimeToIso(value: string, timezone: string): string {

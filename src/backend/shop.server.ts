@@ -1,7 +1,7 @@
 import { sql } from "./db.server";
 import { priceItem, productGroup, type CartItem, type ShopCategory, type ShopData, type ShopExtra, type ShopHours, type ShopProduct, type ShopSettings, type ShopSize } from "@/features/menu/shop-types";
 import { randomBytes } from "node:crypto";
-import { checkPickupTime, storeStatus } from "@/features/menu/store-hours";
+import { checkPickupTime, describePickup, firstPickupTime, storeStatus } from "@/features/menu/store-hours";
 import { matchOwnedOrders } from "./my-orders";
 
 type ProductRow = { id: string; name: string; description: string; image_data_url: string | null; category_id: number; category_name: string; is_pizza: boolean; available: boolean; active: boolean };
@@ -191,9 +191,16 @@ export async function createPickupOrder(input: {
   const shop = await loadShop();
   const status = storeStatus(shop.settings);
   if (!status.configured || shop.settings.paused) throw new Error("A loja não está recebendo pedidos no momento.");
-  if (input.pickupType === "quanto_antes" && !status.open) throw new Error("A loja está fechada. Escolha um horário agendado.");
   let pickupAt: Date | null = null;
-  if (input.pickupType === "agendado") {
+  if (input.pickupType === "quanto_antes") {
+    // RF10: o preparo precisa terminar antes de a loja fechar; o horário calculado fica gravado.
+    const first = firstPickupTime(shop.settings);
+    if (!status.open || !first?.sameShift) {
+      throw new Error(first ? `Não dá mais tempo de preparar hoje. Agende a retirada: o primeiro horário é ${describePickup(first.at, shop.settings)}.`
+        : "A loja está fechada. Escolha um horário agendado.");
+    }
+    pickupAt = first.at;
+  } else {
     pickupAt = new Date(input.pickupAt ?? "");
     const check = checkPickupTime(shop.settings, pickupAt);
     if (check.status === "indisponivel") throw new Error(check.message);

@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { money, type PricedCartItem, type ShopSettings } from "./shop-types";
-import { checkPickupTime, shopLocalDateTimeToIso, storeStatus, type PickupCheck } from "./store-hours";
+import { checkPickupTime, describePickup, firstPickupTime, shopLocalDateTimeToIso, storeStatus, type PickupCheck } from "./store-hours";
 
 function checkTypedPickup(value: string, settings: ShopSettings): PickupCheck | null {
   if (!value) return null;
@@ -23,9 +23,12 @@ const methods: { id: Payment; label: string }[] = [
 
 export function CheckoutDialog({ open, onClose, items, settings, onConfirm }: Props) {
   const status = storeStatus(settings);
+  // RF10: "o quanto antes" só quando o preparo termina antes de a loja fechar.
+  const first = firstPickupTime(settings);
+  const asapAvailable = status.open && Boolean(first?.sameShift);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
-  const [pickupType, setPickupType] = useState<"quanto_antes" | "agendado">(status.open ? "quanto_antes" : "agendado");
+  const [pickupType, setPickupType] = useState<"quanto_antes" | "agendado">(asapAvailable ? "quanto_antes" : "agendado");
   const [pickupAt, setPickupAt] = useState("");
   const [payment, setPayment] = useState<Payment>("pix");
   const [busy, setBusy] = useState(false);
@@ -59,8 +62,10 @@ export function CheckoutDialog({ open, onClose, items, settings, onConfirm }: Pr
             <h3>Seus dados</h3><div className="checkout-fields"><label>Nome<input required minLength={2} maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder="Como devemos chamar você" /></label>
               <label>Telefone (WhatsApp)<input required inputMode="tel" maxLength={20} value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="(55) 99999-0000" /></label></div>
             <h3>Quando retirar</h3>
-            <div className="checkout-choices"><label className={pickupType === "quanto_antes" ? "selected" : ""}><input type="radio" name="pickup" value="quanto_antes" checked={pickupType === "quanto_antes"} disabled={!status.open} onChange={() => setPickupType("quanto_antes")} /><span><strong>O quanto antes</strong><small>Preparo mínimo {settings.preparationMinutes} min · disponível com a loja aberta</small></span></label>
+            <div className="checkout-choices"><label className={pickupType === "quanto_antes" ? "selected" : ""}><input type="radio" name="pickup" value="quanto_antes" checked={pickupType === "quanto_antes"} disabled={!asapAvailable} onChange={() => setPickupType("quanto_antes")} /><span><strong>O quanto antes</strong><small>{asapAvailable && first ? `Fica pronto ${describePickup(first.at, settings)} (preparo de ${settings.preparationMinutes} min)`
+                : status.open ? "Não dá mais tempo de preparar hoje" : "Disponível com a loja aberta"}</small></span></label>
               <label className={pickupType === "agendado" ? "selected" : ""}><input type="radio" name="pickup" value="agendado" checked={pickupType === "agendado"} disabled={!status.configured || settings.paused} onChange={() => setPickupType("agendado")} /><span><strong>Agendar horário ou encomenda</strong><small>Escolha o dia e a hora de retirada</small></span></label></div>
+            {pickupType === "agendado" && first && <p className="checkout-hint">Primeiro horário disponível: {describePickup(first.at, settings)}.</p>}
             {pickupType === "agendado" && <label className="checkout-schedule">Dia e horário (São Paulo)<input required type="datetime-local" value={pickupAt} onChange={(event) => setPickupAt(event.target.value)} /></label>}
             {pickupCheck && pickupCheck.status !== "ok" && <p role="alert" className={pickupCheck.status === "encomenda" ? "checkout-warning" : "checkout-error"}>{pickupCheck.message}</p>}
             <h3>Forma de pagamento</h3><div className="payment-choices">{methods.map((method) => <label key={method.id} className={payment === method.id ? "selected" : ""}><input type="radio" name="payment" value={method.id} checked={payment === method.id} onChange={() => setPayment(method.id)} />{method.label}</label>)}</div>

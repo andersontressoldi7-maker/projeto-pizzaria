@@ -480,3 +480,5 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .chosen-size { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-top: 1.4rem; padding: .8rem 1rem; border: 1px solid #eb896c; border-radius: 10px; background: #5a3024; color: #f6e6d1; font-size: .92rem; }
 .chosen-size button { flex: none; min-height: 44px; padding: 0 .9rem; border: 1px solid #f0bd77; border-radius: 999px; color: #f0bd77; font-weight: 800; cursor: pointer; }
 .option-heading span { flex: none; white-space: nowrap; }
+
+.checkout-hint { margin: .2rem 0 .6rem; color: #f4d694; font-size: .9rem; }

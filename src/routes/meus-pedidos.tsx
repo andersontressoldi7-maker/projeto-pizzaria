@@ -54,7 +54,7 @@ function MyOrdersPage() {
         <div className="my-order-heading"><h2>Pedido #{order.id}</h2><strong>{money(order.total)}</strong></div>
         <p className="my-order-status">{statusText[order.status] ?? order.status}</p>
         <ul>{order.items.map((item, index) => item && <li key={index}>{item.quantity}× {item.label} — {item.flavors.join(" / ")}{item.extras.length ? ` · ${item.extras.join(", ")}` : ""}</li>)}</ul>
-        <small>Feito em {when(order.createdAt)} · {order.pickupType === "agendado" && order.pickupAt ? `retirada ${when(order.pickupAt)}` : "retirada o quanto antes"} · pagamento na retirada</small>
+        <small>Feito em {when(order.createdAt)} · {order.pickupType === "agendado" && order.pickupAt ? `retirada ${when(order.pickupAt)}` : order.pickupAt ? `retirada por volta de ${when(order.pickupAt)}` : "retirada o quanto antes"} · pagamento na retirada</small>
       </article>)}</div>
     </section>
   </main>;

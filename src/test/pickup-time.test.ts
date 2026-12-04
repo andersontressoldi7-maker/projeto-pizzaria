@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkPickupTime } from "@/features/menu/store-hours";
+import { checkPickupTime, firstPickupTime } from "@/features/menu/store-hours";
 import type { ShopSettings } from "@/features/menu/shop-types";
 
 // Loja aberta todos os dias das 18:00 às 23:00 (horário de São Paulo, UTC-3).
@@ -32,5 +32,21 @@ describe("checkPickupTime: regra de retirada agendada", () => {
 
   it("respeita o tempo mínimo de preparo", () => {
     expect(checkPickupTime(settings, new Date(now.getTime() + 10 * 60_000), now).status).toBe("indisponivel");
+  });
+});
+
+// RF10 do termo: primeiro horário de retirada = pedido + preparo, dentro do expediente.
+describe("firstPickupTime: primeiro horário possível de retirada", () => {
+  it("pedido às 19:20 com 40 min de preparo fica pronto às 20:00 (exemplo do termo)", () => {
+    expect(firstPickupTime(settings, sp("2026-12-04T19:20"))).toEqual({ at: sp("2026-12-04T20:00"), sameShift: true });
+  });
+
+  it("quando o preparo terminaria no fechamento ou depois, passa para a próxima abertura + preparo", () => {
+    expect(firstPickupTime(settings, sp("2026-12-04T22:20"))).toEqual({ at: sp("2026-12-05T18:40"), sameShift: false });
+    expect(firstPickupTime(settings, sp("2026-12-04T22:50"))).toEqual({ at: sp("2026-12-05T18:40"), sameShift: false });
+  });
+
+  it("com a loja fechada, conta o preparo a partir da abertura", () => {
+    expect(firstPickupTime(settings, sp("2026-12-04T15:00"))).toEqual({ at: sp("2026-12-04T18:40"), sameShift: false });
   });
 });
