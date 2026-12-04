@@ -217,9 +217,9 @@ export type MyOrder = Omit<PickupOrder, "name" | "phone">;
 export async function listMyOrders(requested: { id: string; code: string }[]): Promise<MyOrder[]> {
   const ids = [...new Set(requested.map((entry) => entry.id))].filter((id) => /^\d+$/.test(id));
   if (!ids.length) return [];
-  const rows = await sql()`SELECT id::text, codigo_acesso AS code, retirada_em::text AS "pickupAt",
+  const rows = await sql()`SELECT id::text, codigo_acesso AS code, to_json(retirada_em) #>> '{}' AS "pickupAt",
     retirada_tipo AS "pickupType", pagamento AS payment, CASE WHEN jsonb_typeof(itens) = 'string' THEN (itens #>> '{}')::jsonb ELSE itens END AS items, total::float8 AS total,
-    status, criado_em::text AS "createdAt"
+    status, to_json(criado_em) #>> '{}' AS "createdAt"
     FROM pedidos_retirada WHERE id = ANY(${ids}::bigint[]) ORDER BY criado_em DESC` as unknown as (MyOrder & { code: string | null })[];
   return matchOwnedOrders(rows, requested).map(({ code: _code, ...order }) => order);
 }
