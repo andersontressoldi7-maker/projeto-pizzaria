@@ -474,3 +474,8 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .my-order-status { margin: .4rem 0 .8rem; color: #ffd78f; font-weight: 800; }
 .my-order ul { display: grid; gap: .3rem; margin: 0 0 .8rem; padding-left: 1.1rem; color: #d8bea4; font-size: .92rem; list-style: disc; }
 .my-order small { color: #bfa286; font-size: .82rem; }
+
+/* Montagem em etapas */
+.chosen-size { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-top: 1.4rem; padding: .8rem 1rem; border: 1px solid #eb896c; border-radius: 10px; background: #5a3024; color: #f6e6d1; font-size: .92rem; }
+.chosen-size button { flex: none; min-height: 44px; padding: 0 .9rem; border: 1px solid #f0bd77; border-radius: 999px; color: #f0bd77; font-weight: 800; cursor: pointer; }
+.option-heading span { flex: none; white-space: nowrap; }
