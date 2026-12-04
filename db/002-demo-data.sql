@@ -1,8 +1,22 @@
 -- Carga de demonstração: executa uma única vez por banco.
+CREATE TABLE IF NOT EXISTS app_initial_seed (id SMALLINT PRIMARY KEY CHECK (id = 1));
 CREATE TABLE IF NOT EXISTS app_demo_seed (id SMALLINT PRIMARY KEY CHECK (id = 1));
 
 DO $$
 BEGIN
+  IF NOT EXISTS (SELECT 1 FROM app_initial_seed WHERE id = 1) THEN
+    INSERT INTO adicionais (nome, preco, disponivel)
+    SELECT dados.nome, dados.preco, TRUE FROM (VALUES
+      ('Borda de Catupiry', 9.00::numeric), ('Borda de Cheddar', 8.00::numeric), ('Azeitonas extras', 3.00::numeric)
+    ) AS dados(nome, preco)
+    WHERE NOT EXISTS (SELECT 1 FROM adicionais existente WHERE existente.nome = dados.nome);
+
+    UPDATE horarios_loja SET ativo = TRUE, abre = '18:00', fecha = '23:00'
+    WHERE dia_semana BETWEEN 0 AND 6 AND ativo = FALSE;
+
+    INSERT INTO app_initial_seed (id) VALUES (1) ON CONFLICT DO NOTHING;
+  END IF;
+
   IF EXISTS (SELECT 1 FROM app_demo_seed WHERE id = 1) THEN
     RETURN;
   END IF;
