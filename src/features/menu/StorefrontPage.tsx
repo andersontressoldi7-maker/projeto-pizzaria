@@ -53,7 +53,12 @@ export function StorefrontPage({ shop }: { shop: ShopData }) {
       <div className="story-image"><img src={pizzaImage} alt="Pizza assada com ingredientes frescos" loading="eager" /></div>
       <div className="story-copy"><span className="section-eyebrow">PIZZAS M&amp;G</span>
         <h2 id="story-title">Toda boa história começa <em>à mesa.</em></h2>
-        <p>Uma pizza, várias fatias e um motivo para reunir todo mundo. Explore o cardápio e escolha o sabor que combina com o seu momento.</p>
+        <p>Uma pizza, várias fatias e um motivo para reunir todo mundo. Acreditamos que os melhores momentos acontecem quando a gente desacelera, se senta à mesa e compartilha algo gostoso.</p>
+        <div className="story-beliefs">
+          <article><h3>O que nos move</h3><p>Ver a mesa cheia, as conversas fluindo e cada fatia aproximando quem está junto.</p></article>
+          <article><h3>Nosso propósito</h3><p>Levar sabor para os encontros do dia a dia e transformar refeições simples em boas lembranças.</p></article>
+        </div>
+        <p className="story-signoff">Pizzas M&amp;G. Feita para compartilhar.</p>
         <a href="#cardapio">Voltar ao cardápio</a></div>
     </section>
     <footer className="site-footer"><div><strong>Pizzas M&amp;G</strong><span>Delivery &amp; sabor</span></div><Link to="/admin">Administração</Link></footer>
