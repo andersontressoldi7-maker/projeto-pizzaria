@@ -1,7 +1,7 @@
 export type Category = "classicas" | "autorais";
 export type Pizza = { id: string; name: string; description: string; price: number; category: Category };
 
-// Exemplos usados nos testes. O cardápio real vem do banco (db/seed.sql insere estes mesmos exemplos).
+// Exemplos usados só nos testes. O cardápio real vem do banco (db/seed.sql).
 export const initialPizzas: Pizza[] = [
   { id: "1", name: "Margherita", description: "Molho de tomate, muçarela de búfala, manjericão fresco e azeite extravirgem.", price: 42, category: "classicas" },
   { id: "2", name: "Calabresa", description: "Calabresa fatiada, cebola roxa, muçarela e orégano.", price: 46, category: "classicas" },
