@@ -4,6 +4,7 @@ const links = [
   { href: "#inicio", label: "Início" },
   { href: "#cardapio", label: "Cardápio" },
   { href: "#sobre", label: "Sobre nós" },
+  { href: "/meus-pedidos", label: "Meus pedidos" },
   { href: "/admin", label: "Administração" },
 ];
 

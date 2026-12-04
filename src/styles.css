@@ -457,3 +457,20 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .payment-choices { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .payment-choices label { min-height: 58px; }
 @media (max-width: 560px) { .payment-choices { grid-template-columns: 1fr; } .shop-product-art { width: 72px; height: 72px; } .shop-product-top { min-height: 75px; } .admin-image-field { align-items: flex-start; } .admin-image-preview { width: 82px; height: 82px; } }
+
+/* Meus pedidos */
+.my-orders-page { min-height: 100svh; background: radial-gradient(circle at 50% 0, #5a2d18 0, #2a140c 38%, #1b0d08 100%); }
+.my-orders { max-width: 760px; margin: 0 auto; padding: 3rem 5% 5rem; }
+.my-orders-title { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: .5rem 0 1.5rem; }
+.my-orders-title h1 { font: clamp(2.2rem, 6vw, 3.4rem)/1.1 var(--font-editorial); color: #f7e9d1; }
+.my-orders-empty { display: grid; justify-items: start; gap: 1rem; color: #d6bea2; }
+.my-orders-list { display: grid; gap: 1rem; }
+.my-order { padding: 1.2rem; border: 1px solid #a66b3e66; border-left: 4px solid #dfab68; border-radius: 12px; background: linear-gradient(140deg,#482919ba,#24140f); color: #f7e6ce; }
+.my-order.status-pronto { border-left-color: #6dd293; }
+.my-order.status-cancelado { border-left-color: #ef866e; opacity: .8; }
+.my-order-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
+.my-order-heading h2 { font: 1.5rem var(--font-editorial); }
+.my-order-heading strong { color: #f2c374; font-size: 1.15rem; }
+.my-order-status { margin: .4rem 0 .8rem; color: #ffd78f; font-weight: 800; }
+.my-order ul { display: grid; gap: .3rem; margin: 0 0 .8rem; padding-left: 1.1rem; color: #d8bea4; font-size: .92rem; list-style: disc; }
+.my-order small { color: #bfa286; font-size: .82rem; }

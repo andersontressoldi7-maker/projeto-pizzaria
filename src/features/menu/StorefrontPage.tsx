@@ -8,6 +8,7 @@ import { ShopCatalog } from "./ShopCatalog";
 import { ProductConfigurator } from "./ProductConfigurator";
 import { OrderCart } from "./OrderCart";
 import { CheckoutDialog } from "./CheckoutDialog";
+import { rememberOrder } from "./my-orders-storage";
 import { priceItem, type CartItem, type ShopData, type ShopProduct } from "./shop-types";
 
 const CART_KEY = "pizzas-mg-cart-v1";
@@ -65,6 +66,7 @@ export function StorefrontPage({ shop }: { shop: ShopData }) {
     {checkoutOpen && <CheckoutDialog open onClose={() => setCheckoutOpen(false)} items={priced} settings={shop.settings}
       onConfirm={async (form) => {
         const result = await createPickupOrderFn({ data: { ...form, items: cart.filter((item) => priced.some((price) => price.key === item.key)) } });
+        rememberOrder({ id: result.id, code: result.code });
         setCart([]);
         return result;
       }} />}

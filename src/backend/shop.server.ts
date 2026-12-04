@@ -1,6 +1,8 @@
 import { sql } from "./db.server";
 import { priceItem, productGroup, type CartItem, type ShopCategory, type ShopData, type ShopExtra, type ShopHours, type ShopProduct, type ShopSettings, type ShopSize } from "@/features/menu/shop-types";
+import { randomBytes } from "node:crypto";
 import { checkPickupTime, storeStatus } from "@/features/menu/store-hours";
+import { matchOwnedOrders } from "./my-orders";
 
 type ProductRow = { id: string; name: string; description: string; image_data_url: string | null; category_id: number; category_name: string; is_pizza: boolean; available: boolean; active: boolean };
 type PriceRow = { product_id: string; id: string; name: string; price: number; max_flavors: number };
@@ -199,10 +201,24 @@ export async function createPickupOrder(input: {
   if (!priced.length || priced.length > 20 || priced.some((item) => !item)) throw new Error("Revise os itens do pedido.");
   const items = priced.filter((item) => item !== null);
   const total = Number(items.reduce((sum, item) => sum + item.lineTotal, 0).toFixed(2));
+  const code = randomBytes(16).toString("hex");
   const rows = await sql()`INSERT INTO pedidos_retirada
-    (cliente_nome, cliente_telefone, retirada_em, retirada_tipo, pagamento, itens, subtotal, total)
+    (cliente_nome, cliente_telefone, retirada_em, retirada_tipo, pagamento, itens, subtotal, total, codigo_acesso)
     VALUES (${input.name}, ${input.phone}, ${pickupAt?.toISOString() ?? null}::timestamptz,
       ${input.pickupType}, ${input.payment}::tipo_pagamento, ${JSON.stringify(items)}::jsonb,
-      ${total}::numeric, ${total}::numeric) RETURNING id::text AS id` as unknown as { id: string }[];
-  return { id: String(rows[0]?.id), total };
+      ${total}::numeric, ${total}::numeric, ${code}) RETURNING id::text AS id` as unknown as { id: string }[];
+  return { id: String(rows[0]?.id), total, code };
+}
+
+export type MyOrder = Omit<PickupOrder, "name" | "phone">;
+
+/** Pedidos do próprio cliente: só os que têm número E código secreto conferindo. Nunca devolve telefone. */
+export async function listMyOrders(requested: { id: string; code: string }[]): Promise<MyOrder[]> {
+  const ids = [...new Set(requested.map((entry) => entry.id))].filter((id) => /^\d+$/.test(id));
+  if (!ids.length) return [];
+  const rows = await sql()`SELECT id::text, codigo_acesso AS code, retirada_em::text AS "pickupAt",
+    retirada_tipo AS "pickupType", pagamento AS payment, itens AS items, total::float8 AS total,
+    status, criado_em::text AS "createdAt"
+    FROM pedidos_retirada WHERE id = ANY(${ids}::bigint[]) ORDER BY criado_em DESC` as unknown as (MyOrder & { code: string | null })[];
+  return matchOwnedOrders(rows, requested).map(({ code: _code, ...order }) => order);
 }

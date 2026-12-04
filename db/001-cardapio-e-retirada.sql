@@ -55,6 +55,8 @@ CREATE TABLE IF NOT EXISTS pedidos_retirada (
   atualizado_em TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_pedidos_retirada_status ON pedidos_retirada (status, criado_em DESC);
+-- Código secreto de cada pedido: é o que dá acesso a "Meus pedidos" (o número é sequencial).
+ALTER TABLE pedidos_retirada ADD COLUMN IF NOT EXISTS codigo_acesso TEXT;
 
 -- No banco local, o app usa um usuário diferente do dono das tabelas.
 DO $$

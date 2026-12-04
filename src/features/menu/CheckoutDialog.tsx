@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { Link } from "@tanstack/react-router";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { money, type PricedCartItem, type ShopSettings } from "./shop-types";
 import { checkPickupTime, shopLocalDateTimeToIso, storeStatus, type PickupCheck } from "./store-hours";
@@ -51,7 +52,7 @@ export function CheckoutDialog({ open, onClose, items, settings, onConfirm }: Pr
       <div className="checkout-dialog-content max-h-[92svh] overflow-y-auto">
         {confirmed ? <div className="checkout-confirmed"><span className="checkout-confirmed-icon">✓</span><DialogTitle>Pedido #{confirmed.id} registrado</DialogTitle>
           <p>O pedido apareceu na administração da loja. Aguarde a confirmação antes de ir retirar.</p>
-          <strong>{money(confirmed.total)}</strong><button type="button" className="shop-primary-button" onClick={onClose}>Voltar ao cardápio</button>
+          <strong>{money(confirmed.total)}</strong><Link to="/meus-pedidos" className="shop-primary-button">Acompanhar em Meus pedidos</Link><button type="button" className="shop-outline-button" onClick={onClose}>Voltar ao cardápio</button>
         </div> : <><span className="section-eyebrow">ÚLTIMA ETAPA</span><DialogTitle className="cart-title">Retirada e pagamento</DialogTitle>
           <p id="checkout-description" className="cart-subtitle">O pagamento é feito na retirada. Nada é cobrado agora.</p>
           <form onSubmit={submit} className="checkout-form">
