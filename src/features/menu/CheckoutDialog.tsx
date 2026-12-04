@@ -40,8 +40,8 @@ export function CheckoutDialog({ open, onClose, items, settings, onConfirm }: Pr
   }
 
   return <Dialog open={open} onOpenChange={(value) => { if (!value) onClose(); }}>
-    <DialogContent className="checkout-dialog max-h-[92svh] w-[calc(100%-1.4rem)] max-w-xl overflow-y-auto p-0" aria-describedby="checkout-description">
-      <div className="checkout-dialog-content">
+    <DialogContent className="checkout-dialog max-h-[92svh] w-[calc(100%-1.4rem)] max-w-xl overflow-hidden p-0" aria-describedby="checkout-description">
+      <div className="checkout-dialog-content max-h-[92svh] overflow-y-auto">
         {confirmed ? <div className="checkout-confirmed"><span className="checkout-confirmed-icon">✓</span><DialogTitle>Pedido #{confirmed.id} registrado</DialogTitle>
           <p>O pedido apareceu na administração da loja. Aguarde a confirmação antes de ir retirar.</p>
           <strong>{money(confirmed.total)}</strong><button type="button" className="shop-primary-button" onClick={onClose}>Voltar ao cardápio</button>

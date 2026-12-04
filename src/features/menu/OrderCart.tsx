@@ -10,8 +10,8 @@ type Props = {
 export function OrderCart({ open, onClose, items, onUpdate, onRemove, onCheckout }: Props) {
   const total = items.reduce((sum, item) => sum + item.lineTotal, 0);
   return <Dialog open={open} onOpenChange={(value) => { if (!value) onClose(); }}>
-    <DialogContent className="cart-dialog max-h-[92svh] w-[calc(100%-1.4rem)] max-w-xl overflow-y-auto p-0" aria-describedby="cart-description">
-      <div className="cart-dialog-content"><span className="section-eyebrow">PIZZAS M&amp;G</span><DialogTitle className="cart-title">Seu pedido</DialogTitle>
+    <DialogContent className="cart-dialog max-h-[92svh] w-[calc(100%-1.4rem)] max-w-xl overflow-hidden p-0" aria-describedby="cart-description">
+      <div className="cart-dialog-content max-h-[92svh] overflow-y-auto"><span className="section-eyebrow">PIZZAS M&amp;G</span><DialogTitle className="cart-title">Seu pedido</DialogTitle>
         <p id="cart-description" className="cart-subtitle">Retirada no local · pagamento na retirada</p>
         {items.length === 0 ? <p className="cart-empty">Seu pedido ainda está vazio. Escolha um sabor no cardápio.</p> : <div className="cart-lines">{items.map((item) => <div className="cart-line" key={item.key}>
           <div className="cart-line-heading"><strong>{item.quantity}× {item.label}</strong><b>{money(item.lineTotal)}</b></div>

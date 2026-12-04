@@ -2,6 +2,13 @@ import { useState } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { money, priceItem, type CartItem, type ShopData, type ShopProduct } from "./shop-types";
 
+// crypto.randomUUID só existe em HTTPS ou localhost; pelo IP da rede (http://192.168...) ele não existe
+// e o botão "Adicionar" quebrava. getRandomValues funciona em qualquer contexto.
+function newCartKey() {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 type Props = { product: ShopProduct; shop: ShopData; onClose: () => void; onAdd: (item: CartItem) => void };
 
 export function ProductConfigurator({ product, shop, onClose, onAdd }: Props) {
@@ -25,8 +32,8 @@ export function ProductConfigurator({ product, shop, onClose, onAdd }: Props) {
   }
 
   return <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-    <DialogContent className="product-dialog max-h-[92svh] w-[calc(100%-1.4rem)] max-w-xl overflow-y-auto p-0" aria-describedby="product-description">
-      <div className="product-dialog-content">
+    <DialogContent className="product-dialog max-h-[92svh] w-[calc(100%-1.4rem)] max-w-xl overflow-hidden p-0" aria-describedby="product-description">
+      <div className="product-dialog-content max-h-[92svh] overflow-y-auto">
         <span className="section-eyebrow">MONTE DO SEU JEITO</span>
         <DialogTitle className="product-dialog-title">{product.name}</DialogTitle>
         <p id="product-description" className="product-dialog-description">{product.description}</p>
@@ -63,7 +70,7 @@ export function ProductConfigurator({ product, shop, onClose, onAdd }: Props) {
           <strong>{quantity}</strong><button type="button" disabled={quantity >= 20} onClick={() => setQuantity((value) => value + 1)} aria-label="Aumentar quantidade">+</button>
         </div></div>
         <button type="button" className="shop-primary-button product-add-button" disabled={!priced} onClick={() => {
-          onAdd({ ...draft, key: crypto.randomUUID() }); onClose();
+          onAdd({ ...draft, key: newCartKey() }); onClose();
         }}><span>Adicionar {quantity} {quantity === 1 ? "item" : "itens"}</span><strong>{money(priced?.lineTotal ?? 0)}</strong></button>
       </div>
     </DialogContent>
