@@ -27,23 +27,34 @@ async function initializeDatabase() {
     const ready = await tx`SELECT to_regclass('public.produtos') IS NOT NULL AS ready` as { ready: boolean }[];
     if (!ready[0]?.ready) await tx.unsafe(schemaSql).simple();
 
-    // The schema runs only once. The seed and migrations are safe to re-run;
-    // the demo SQL has its own marker so demo orders are inserted only once.
+    // The schema runs only once. The seed and migrations are safe to re-run.
     await tx.unsafe(seedSql).simple();
     await tx.unsafe(menuAndPickupSql).simple();
-    await tx.unsafe(demoSql).simple();
 
-    // Fill missing starter photos without replacing admin uploads.
-    await tx`UPDATE produto_config SET imagem = CASE
-      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Margherita' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1579751626657-72bc17010498?auto=format&fit=crop&w=900&q=80'
-      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Calabresa' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1628840042765-356cda07504e?auto=format&fit=crop&w=900&q=80'
-      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Portuguesa' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1571407970349-bc81e7e96d47?auto=format&fit=crop&w=900&q=80'
-      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Quatro Queijos' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1571407970349-bc81e7e96d47?auto=format&fit=crop&w=900&q=80'
-      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Burrata & Tomate' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1593560708920-61dd98c46a4e?auto=format&fit=crop&w=900&q=80'
-      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Defumada' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1513104890138-7c749659a591?auto=format&fit=crop&w=900&q=80'
-      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Fungos & Trufa' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1579751626657-72bc17010498?auto=format&fit=crop&w=900&q=80'
-      ELSE imagem END
-    WHERE imagem IS NULL`;
+    // Primeira inicialização: abre a loja das 18h às 23h todos os dias
+    // (sem horário configurado o checkout não aceita pedidos). Depois, a Administração manda.
+    await tx`CREATE TABLE IF NOT EXISTS app_initial_seed (id SMALLINT PRIMARY KEY CHECK (id = 1))`;
+    const firstRun = await tx`INSERT INTO app_initial_seed (id) VALUES (1) ON CONFLICT (id) DO NOTHING RETURNING id`;
+    if (firstRun.length) {
+      await tx`UPDATE horarios_loja SET ativo = TRUE, abre = '18:00', fecha = '23:00'
+        WHERE dia_semana BETWEEN 0 AND 6 AND ativo = FALSE`;
+    }
+
+    // Dados de demonstração (pedidos falsos e fotos de exemplo) só quando pedidos
+    // explicitamente: no banco da loja de verdade eles apareceriam para clientes e no admin.
+    if (process.env["DEMO_DATA"] === "true") {
+      await tx.unsafe(demoSql).simple();
+      await tx`UPDATE produto_config SET imagem = CASE
+        WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Margherita' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1579751626657-72bc17010498?auto=format&fit=crop&w=900&q=80'
+        WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Calabresa' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1628840042765-356cda07504e?auto=format&fit=crop&w=900&q=80'
+        WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Portuguesa' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1571407970349-bc81e7e96d47?auto=format&fit=crop&w=900&q=80'
+        WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Quatro Queijos' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1571407970349-bc81e7e96d47?auto=format&fit=crop&w=900&q=80'
+        WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Burrata & Tomate' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1593560708920-61dd98c46a4e?auto=format&fit=crop&w=900&q=80'
+        WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Defumada' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1513104890138-7c749659a591?auto=format&fit=crop&w=900&q=80'
+        WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Fungos & Trufa' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1579751626657-72bc17010498?auto=format&fit=crop&w=900&q=80'
+        ELSE imagem END
+      WHERE imagem IS NULL`;
+    }
   });
 }
 
