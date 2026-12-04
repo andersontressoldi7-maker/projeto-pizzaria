@@ -1,6 +1,8 @@
 import postgres from "postgres";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import schemaSql from "../../db/schema.sql?raw";
+import seedSql from "../../db/seed.sql?raw";
+import menuAndPickupSql from "../../db/001-cardapio-e-retirada.sql?raw";
+import demoSql from "../../db/002-demo-data.sql?raw";
 
 // Server-only connection. Keep DATABASE_URL out of client bundles.
 let client: ReturnType<typeof postgres> | undefined;
@@ -10,33 +12,39 @@ function connection() {
   if (client) return client;
   const url = process.env["DATABASE_URL"];
   if (!url) throw new Error("DATABASE_URL não configurada. Crie o arquivo .env a partir de .env.example.");
-  client = postgres(url, { max: 10, idle_timeout: 20, connect_timeout: 10 });
+  // Vercel runs serverless instances; keep each warm instance to one database
+  // connection so parallel instances do not exhaust Aiven's connection limit.
+  client = postgres(url, { max: process.env["VERCEL"] ? 1 : 10, idle_timeout: 20, connect_timeout: 10 });
   return client;
 }
 
 async function initializeDatabase() {
   const db = connection();
-  const ready = await db`SELECT to_regclass('public.produtos') IS NOT NULL AS ready` as { ready: boolean }[];
-  if (!ready[0]?.ready) {
-    const schemaPath = resolve(process.cwd(), "db/schema.sql");
-    if (!existsSync(schemaPath)) throw new Error("Banco sem esquema e arquivo db/schema.sql não encontrado.");
-    await db.file(schemaPath);
-  }
+  await db.begin(async (tx) => {
+    // A Vercel can start several function instances at once. Serialize the
+    // one-time schema/seed setup across all of them, not just within a process.
+    await tx`SELECT pg_advisory_xact_lock(728194, 1)`;
+    const ready = await tx`SELECT to_regclass('public.produtos') IS NOT NULL AS ready` as { ready: boolean }[];
+    if (!ready[0]?.ready) await tx.unsafe(schemaSql).simple();
 
-  const seedPath = resolve(process.cwd(), "db/seed.sql");
-  const migrationPath = resolve(process.cwd(), "db/001-cardapio-e-retirada.sql");
-  if (!existsSync(seedPath) || !existsSync(migrationPath)) {
-    throw new Error("Arquivos de inicialização do banco não encontrados em db/.");
-  }
-  await db.file(seedPath);
-  await db.file(migrationPath);
-  await db`CREATE TABLE IF NOT EXISTS app_initial_seed (id SMALLINT PRIMARY KEY CHECK (id = 1))`;
-  const firstRun = await db`INSERT INTO app_initial_seed (id) VALUES (1) ON CONFLICT (id) DO NOTHING RETURNING id`;
-  if (!firstRun.length) return;
+    // The schema runs only once. The seed and migrations are safe to re-run;
+    // the demo SQL has its own marker so demo orders are inserted only once.
+    await tx.unsafe(seedSql).simple();
+    await tx.unsafe(menuAndPickupSql).simple();
+    await tx.unsafe(demoSql).simple();
 
-  // Adicionais e preços vêm do cardápio real em db/seed.sql (não há bordas no cardápio).
-  await db`UPDATE horarios_loja SET ativo = TRUE, abre = '18:00', fecha = '23:00'
-    WHERE dia_semana BETWEEN 0 AND 6 AND ativo = FALSE`;
+    // Fill missing starter photos without replacing admin uploads.
+    await tx`UPDATE produto_config SET imagem = CASE
+      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Margherita' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1579751626657-72bc17010498?auto=format&fit=crop&w=900&q=80'
+      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Calabresa' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1628840042765-356cda07504e?auto=format&fit=crop&w=900&q=80'
+      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Portuguesa' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1571407970349-bc81e7e96d47?auto=format&fit=crop&w=900&q=80'
+      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Quatro Queijos' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1571407970349-bc81e7e96d47?auto=format&fit=crop&w=900&q=80'
+      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Burrata & Tomate' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1593560708920-61dd98c46a4e?auto=format&fit=crop&w=900&q=80'
+      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Defumada' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1513104890138-7c749659a591?auto=format&fit=crop&w=900&q=80'
+      WHEN produto_id = (SELECT id FROM produtos WHERE nome = 'Fungos & Trufa' ORDER BY id LIMIT 1) THEN 'https://images.unsplash.com/photo-1579751626657-72bc17010498?auto=format&fit=crop&w=900&q=80'
+      ELSE imagem END
+    WHERE imagem IS NULL`;
+  });
 }
 
 export function sql() {

@@ -7,6 +7,10 @@
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 import { loadEnv } from "vite";
 
+// Vercel sets this during builds. Select Nitro's Vercel output there while
+// keeping the Lovable sandbox's own deployment target unchanged.
+const isVercelBuild = Boolean(process.env["VERCEL"]);
+
 // Disponibiliza o arquivo .env (DATABASE_URL, ADMIN_PASSWORD) em process.env no servidor de desenvolvimento.
 for (const [key, value] of Object.entries(loadEnv(process.env["NODE_ENV"] ?? "development", process.cwd(), ""))) {
   if (process.env[key] === undefined) process.env[key] = value;
@@ -18,4 +22,5 @@ export default defineConfig({
     // nitro/vite builds from this
     server: { entry: "server" },
   },
+  ...(isVercelBuild ? { nitro: { preset: "vercel" } } : {}),
 });
