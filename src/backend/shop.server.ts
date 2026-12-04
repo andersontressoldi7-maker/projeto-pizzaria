@@ -1,6 +1,6 @@
 import { sql } from "./db.server";
 import { priceItem, productGroup, type CartItem, type ShopCategory, type ShopData, type ShopExtra, type ShopHours, type ShopProduct, type ShopSettings, type ShopSize } from "@/features/menu/shop-types";
-import { storeStatus } from "@/features/menu/store-hours";
+import { checkPickupTime, storeStatus } from "@/features/menu/store-hours";
 
 type ProductRow = { id: string; name: string; description: string; image_data_url: string | null; category_id: number; category_name: string; is_pizza: boolean; available: boolean; active: boolean };
 type PriceRow = { product_id: string; id: string; name: string; price: number; max_flavors: number };
@@ -192,11 +192,8 @@ export async function createPickupOrder(input: {
   let pickupAt: Date | null = null;
   if (input.pickupType === "agendado") {
     pickupAt = new Date(input.pickupAt ?? "");
-    const earliest = Date.now() + shop.settings.preparationMinutes * 60_000;
-    if (Number.isNaN(pickupAt.getTime()) || pickupAt.getTime() < earliest || pickupAt.getTime() > Date.now() + 30 * 86_400_000) {
-      throw new Error("Escolha uma retirada futura dentro de 30 dias e respeite o tempo de preparo.");
-    }
-    if (!storeStatus(shop.settings, pickupAt).open) throw new Error("A loja não funciona nesse horário de retirada.");
+    const check = checkPickupTime(shop.settings, pickupAt);
+    if (check.status === "indisponivel") throw new Error(check.message);
   }
   const priced = input.items.map((item) => priceItem(item, shop));
   if (!priced.length || priced.length > 20 || priced.some((item) => !item)) throw new Error("Revise os itens do pedido.");

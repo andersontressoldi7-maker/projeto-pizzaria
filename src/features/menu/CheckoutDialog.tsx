@@ -1,7 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { money, type PricedCartItem, type ShopSettings } from "./shop-types";
-import { shopLocalDateTimeToIso, storeStatus } from "./store-hours";
+import { checkPickupTime, shopLocalDateTimeToIso, storeStatus, type PickupCheck } from "./store-hours";
+
+function checkTypedPickup(value: string, settings: ShopSettings): PickupCheck | null {
+  if (!value) return null;
+  try { return checkPickupTime(settings, new Date(shopLocalDateTimeToIso(value, settings.timezone))); }
+  catch { return { status: "indisponivel", message: "Informe um dia e horário de retirada válido." }; }
+}
 
 type Payment = "pix" | "cartao_credito" | "cartao_debito" | "dinheiro";
 type Props = {
@@ -25,6 +31,7 @@ export function CheckoutDialog({ open, onClose, items, settings, onConfirm }: Pr
   const [error, setError] = useState("");
   const [confirmed, setConfirmed] = useState<{ id: string; total: number } | null>(null);
   const total = items.reduce((sum, item) => sum + item.lineTotal, 0);
+  const pickupCheck = pickupType === "agendado" ? checkTypedPickup(pickupAt, settings) : null;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -54,12 +61,13 @@ export function CheckoutDialog({ open, onClose, items, settings, onConfirm }: Pr
             <div className="checkout-choices"><label className={pickupType === "quanto_antes" ? "selected" : ""}><input type="radio" name="pickup" value="quanto_antes" checked={pickupType === "quanto_antes"} disabled={!status.open} onChange={() => setPickupType("quanto_antes")} /><span><strong>O quanto antes</strong><small>Preparo mínimo {settings.preparationMinutes} min · disponível com a loja aberta</small></span></label>
               <label className={pickupType === "agendado" ? "selected" : ""}><input type="radio" name="pickup" value="agendado" checked={pickupType === "agendado"} disabled={!status.configured || settings.paused} onChange={() => setPickupType("agendado")} /><span><strong>Agendar horário ou encomenda</strong><small>Escolha o dia e a hora de retirada</small></span></label></div>
             {pickupType === "agendado" && <label className="checkout-schedule">Dia e horário (São Paulo)<input required type="datetime-local" value={pickupAt} onChange={(event) => setPickupAt(event.target.value)} /></label>}
+            {pickupCheck && pickupCheck.status !== "ok" && <p role="alert" className={pickupCheck.status === "encomenda" ? "checkout-warning" : "checkout-error"}>{pickupCheck.message}</p>}
             <h3>Forma de pagamento</h3><div className="payment-choices">{methods.map((method) => <label key={method.id} className={payment === method.id ? "selected" : ""}><input type="radio" name="payment" value={method.id} checked={payment === method.id} onChange={() => setPayment(method.id)} />{method.label}</label>)}</div>
             <p className="payment-help">O pagamento é feito na retirada. Nada é cobrado agora.</p>
             <div className="checkout-summary"><span>{items.reduce((sum, item) => sum + item.quantity, 0)} itens</span><strong>{money(total)}</strong></div>
             {error && <p className="checkout-error" role="alert">{error}</p>}
             {!status.configured && <p className="checkout-error" role="status">A loja ainda precisa configurar os horários para receber pedidos.</p>}
-            <button type="submit" className="shop-primary-button checkout-submit" disabled={busy || !status.configured || settings.paused || !items.length}>{busy ? "Registrando..." : "Confirmar pedido"}<strong>{money(total)}</strong></button>
+            <button type="submit" className="shop-primary-button checkout-submit" disabled={busy || !status.configured || settings.paused || !items.length || pickupCheck?.status === "indisponivel"}>{busy ? "Registrando..." : "Confirmar pedido"}<strong>{money(total)}</strong></button>
           </form></>}
       </div>
     </DialogContent>

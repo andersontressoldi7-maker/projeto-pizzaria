@@ -364,6 +364,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .checkout-summary { margin-top: 1.4rem; padding: .9rem 0; border-top: 1px solid #674a37; color: #f1d4aa; }
 .checkout-submit { justify-content: space-between; width: 100%; }
 .checkout-error, .admin-error { margin: .8rem 0; padding: .8rem; border: 1px solid #ba6655; border-radius: 7px; background: #5b2c25; color: #ffe0d8; }
+.checkout-warning { margin: .8rem 0; padding: .8rem; border: 1px solid #c9a24f; border-radius: 7px; background: #4d3a17; color: #ffe9b8; }
 .checkout-confirmed { display: grid; justify-items: center; gap: 1rem; padding: 2rem 0; text-align: center; }
 .checkout-confirmed-icon { display: grid; place-items: center; width: 60px; height: 60px; border-radius: 50%; background: #2d683f; color: #fff; font-size: 2rem; }
 .checkout-confirmed strong { color: #f2c374; font-size: 1.5rem; }

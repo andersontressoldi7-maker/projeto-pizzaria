@@ -49,6 +49,34 @@ export function storeStatus(settings: ShopSettings, now = new Date()) {
   return { open: false, configured: true, text: "Fechado agora" };
 }
 
+const UNAVAILABLE = "Horário não disponível!";
+const OUT_OF_HOURS_ORDER = "Fora do horário de funcionamento: a loja precisa confirmar esta encomenda.";
+const DAWN_ENDS_AT = 6 * 60; // 00:00–05:59 é madrugada
+
+function localDay(date: Date, timezone: string) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+}
+
+export type PickupCheck = { status: "ok" | "encomenda" | "indisponivel"; message: string };
+
+/**
+ * Regra única de retirada agendada (usada no checkout e no servidor):
+ * madrugada nunca; dentro do expediente ok; fora do expediente só como
+ * encomenda para outro dia, com aviso.
+ */
+export function checkPickupTime(settings: ShopSettings, pickupAt: Date, now = new Date()): PickupCheck {
+  const time = pickupAt.getTime();
+  if (Number.isNaN(time)) return { status: "indisponivel", message: "Informe um dia e horário de retirada válido." };
+  if (time < now.getTime() + settings.preparationMinutes * 60_000) {
+    return { status: "indisponivel", message: `Escolha um horário com pelo menos ${settings.preparationMinutes} min de preparo.` };
+  }
+  if (time > now.getTime() + 30 * 86_400_000) return { status: "indisponivel", message: "Escolha uma retirada dentro de 30 dias." };
+  if (localClock(pickupAt, settings.timezone).minute < DAWN_ENDS_AT) return { status: "indisponivel", message: UNAVAILABLE };
+  if (storeStatus(settings, pickupAt).open) return { status: "ok", message: "" };
+  if (localDay(pickupAt, settings.timezone) === localDay(now, settings.timezone)) return { status: "indisponivel", message: UNAVAILABLE };
+  return { status: "encomenda", message: OUT_OF_HOURS_ORDER };
+}
+
 export function shopLocalDateTimeToIso(value: string, timezone: string): string {
   const naive = new Date(`${value}:00Z`);
   if (Number.isNaN(naive.getTime())) throw new Error("Informe um dia e horário de retirada válido.");
