@@ -1,8 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState, type FormEvent } from "react";
 import {
-  archiveProductFn, getAdminDashboard, saveExtraFn, saveProductFn, saveSettingsFn, saveSizeFn,
-  setAvailabilityFn, updateOrderStatusFn,
+  archiveCategoryFn, archiveProductFn, getAdminDashboard, getOrderReportFn, saveCategoryFn, saveExtraFn, saveProductFn, saveSettingsFn, saveSizeFn,
+  setAvailabilityFn, setTemporaryAvailabilityFn, updateOrderStatusFn,
 } from "@/backend/shop.functions";
 import { money, type ShopProduct, type ShopSettings } from "@/features/menu/shop-types";
 import { prepareProductImage } from "@/features/menu/product-image";
@@ -13,9 +13,16 @@ export const Route = createFileRoute("/admin")({
 });
 
 type Dashboard = Awaited<ReturnType<typeof getAdminDashboard>>;
+type OrderReport = Awaited<ReturnType<typeof getOrderReportFn>>;
 type Tab = "pedidos" | "produtos" | "horarios" | "dashboard";
 type ProductForm = { id?: string | undefined; name: string; description: string; imageDataUrl: string | null; categoryId: number; available: boolean; prices: Record<string, string> };
 const PASSWORD_KEY = "pizzas-mg-admin";
+const toLocalInput = (value?: string | null) => {
+  if (!value) return "";
+  const date = new Date(value);
+  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+  return date.toISOString().slice(0, 16);
+};
 const dayNames = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
 const statusNames: Record<string, string> = {
   recebido: "Recebido", confirmado: "Confirmado", em_preparo: "Em preparação",
@@ -38,15 +45,25 @@ function AdminPage() {
   const [productForm, setProductForm] = useState<ProductForm | null>(null);
   const [extraForm, setExtraForm] = useState({ id: undefined as number | undefined, name: "", price: "", available: true });
   const [sizeLimits, setSizeLimits] = useState<Record<string, number>>({});
+  const [categoryForm, setCategoryForm] = useState<{ id?: number; name: string; order: number }>({ name: "", order: 1 });
+  const [availabilityWindows, setAvailabilityWindows] = useState<Record<string, { from: string; until: string }>>({});
+  const today = new Date().toLocaleDateString("en-CA");
+  const [reportRange, setReportRange] = useState({ from: `${today.slice(0, 7)}-01`, to: today });
+  const [report, setReport] = useState<OrderReport | null>(null);
+  const [exceptionDraft, setExceptionDraft] = useState({ date: "", enabled: false, opensAt: "", closesAt: "", pauseStartsAt: "", pauseEndsAt: "", note: "" });
   const [orderFilter, setOrderFilter] = useState("andamento");
 
   async function refresh(pass = password) {
     const result = await getAdminDashboard({ data: { password: pass } });
     setDashboard(result);
+    setAvailabilityWindows(Object.fromEntries(result.shop.products.map((product) => [product.id, {
+      from: toLocalInput(product.unavailableFrom), until: toLocalInput(product.unavailableUntil),
+    }])));
     setSizeLimits(Object.fromEntries(result.sizes.map((size) => [size.id, size.maxFlavors])));
-    setSettings({ ...result.shop.settings, hours: result.shop.settings.hours.length
-      ? result.shop.settings.hours.map((hour) => ({ ...hour, opensAt: hour.opensAt?.slice(0, 5) ?? null, closesAt: hour.closesAt?.slice(0, 5) ?? null }))
-      : dayNames.map((_, weekday) => ({ weekday, enabled: false, opensAt: null, closesAt: null })) });
+    setSettings({ ...result.shop.settings, exceptions: result.shop.settings.exceptions ?? [], hours: result.shop.settings.hours.length
+      ? result.shop.settings.hours.map((hour) => ({ ...hour, opensAt: hour.opensAt?.slice(0, 5) ?? null, closesAt: hour.closesAt?.slice(0, 5) ?? null,
+        pauseStartsAt: hour.pauseStartsAt?.slice(0, 5) ?? null, pauseEndsAt: hour.pauseEndsAt?.slice(0, 5) ?? null }))
+      : dayNames.map((_, weekday) => ({ weekday, enabled: false, opensAt: null, closesAt: null, pauseStartsAt: null, pauseEndsAt: null })) });
     return result;
   }
 
@@ -75,7 +92,7 @@ function AdminPage() {
     const prices: Record<string, string> = {};
     for (const size of product?.sizes ?? []) prices[size.id] = String(size.price).replace(".", ",");
     setProductForm({ id: product?.id, name: product?.name ?? "", description: product?.description ?? "", imageDataUrl: product?.imageDataUrl ?? null,
-      categoryId: product?.categoryId ?? dashboard?.shop.categories[0]?.id ?? 0,
+      categoryId: product?.categoryId ?? dashboard?.shop.categories.find((category) => category.active)?.id ?? 0,
       available: product?.available ?? true, prices });
   }
 
@@ -103,12 +120,47 @@ function AdminPage() {
     });
   }
 
+  async function submitCategory(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await run(async () => {
+      await saveCategoryFn({ data: { password, ...categoryForm } });
+      setCategoryForm({ name: "", order: (dashboard?.shop.categories.length ?? 0) + 1 });
+    });
+  }
+
+  async function submitReport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(""); setBusy(true);
+    try { setReport(await getOrderReportFn({ data: { password, ...reportRange } })); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "Não foi possível gerar o relatório."); }
+    finally { setBusy(false); }
+  }
+
   async function submitSettings(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!settings) return;
     await run(() => saveSettingsFn({ data: { password, preparationMinutes: settings.preparationMinutes,
       pickupStartsAt: settings.pickupStartsAt || null, paused: settings.paused,
-      hours: settings.hours.map((hour) => ({ ...hour, opensAt: hour.opensAt || null, closesAt: hour.closesAt || null })) } }));
+      hours: settings.hours.map((hour) => ({ ...hour, opensAt: hour.opensAt || null, closesAt: hour.closesAt || null,
+        pauseStartsAt: hour.pauseStartsAt || null, pauseEndsAt: hour.pauseEndsAt || null })),
+      exceptions: (settings.exceptions ?? []).map((entry) => ({ ...entry, opensAt: entry.opensAt || null, closesAt: entry.closesAt || null,
+        pauseStartsAt: entry.pauseStartsAt || null, pauseEndsAt: entry.pauseEndsAt || null })) } }));
+  }
+
+  function addException() {
+    if (!settings || !exceptionDraft.date) { setError("Informe a data da exceção."); return; }
+    if (exceptionDraft.enabled && (!exceptionDraft.opensAt || !exceptionDraft.closesAt || exceptionDraft.opensAt === exceptionDraft.closesAt)) {
+      setError("Para abrir em uma data especial, informe abertura e fechamento diferentes."); return;
+    }
+    if (Boolean(exceptionDraft.pauseStartsAt) !== Boolean(exceptionDraft.pauseEndsAt) || exceptionDraft.pauseStartsAt && exceptionDraft.pauseStartsAt === exceptionDraft.pauseEndsAt) {
+      setError("Informe início e fim diferentes para a pausa especial."); return;
+    }
+    const entry = { ...exceptionDraft, opensAt: exceptionDraft.enabled ? exceptionDraft.opensAt : null,
+      closesAt: exceptionDraft.enabled ? exceptionDraft.closesAt : null,
+      pauseStartsAt: exceptionDraft.pauseStartsAt || null, pauseEndsAt: exceptionDraft.pauseEndsAt || null };
+    setSettings({ ...settings, exceptions: [...(settings.exceptions ?? []).filter((item) => item.date !== entry.date), entry].sort((a, b) => a.date.localeCompare(b.date)) });
+    setExceptionDraft({ date: "", enabled: false, opensAt: "", closesAt: "", pauseStartsAt: "", pauseEndsAt: "", note: "" });
+    setError("");
   }
 
   const orders = dashboard?.orders ?? [];
@@ -118,6 +170,7 @@ function AdminPage() {
     if (orderFilter === "todos") return true;
     return order.status === orderFilter;
   });
+  const maxDailyRevenue = Math.max(1, ...(report?.daily.map((day) => day.revenue) ?? []));
 
   return <main className="admin-page"><header className="admin-header"><Link to="/" className="admin-brand">Pizzas M&amp;G</Link><Link to="/">Ver cardápio</Link>
     {dashboard && <button type="button" onClick={() => { sessionStorage.removeItem(PASSWORD_KEY); setDashboard(null); setPassword(""); }}>Sair</button>}</header>
@@ -143,7 +196,7 @@ function AdminPage() {
       {tab === "produtos" && <section className="admin-content"><div className="admin-section-title"><h2>Produtos e preços</h2><button type="button" className="shop-primary-button" onClick={() => editProduct()}>Novo produto</button></div>
         <p>Altere os preços por tamanho, a disponibilidade e os produtos que aparecem no cardápio.</p>
         {productForm && <form className="admin-editor" onSubmit={submitProduct}><h3>{productForm.id ? "Editar produto" : "Novo produto"}</h3><div className="admin-form-grid"><label>Nome<input required maxLength={100} value={productForm.name} onChange={(event) => setProductForm({ ...productForm, name: event.target.value })} /></label>
-          <label>Categoria<select value={productForm.categoryId} onChange={(event) => setProductForm({ ...productForm, categoryId: Number(event.target.value), prices: {} })}>{dashboard.shop.categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label></div>
+          <label>Categoria<select value={productForm.categoryId} onChange={(event) => setProductForm({ ...productForm, categoryId: Number(event.target.value), prices: {} })}>{dashboard.shop.categories.filter((category) => category.active).map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label></div>
           <label>Descrição<textarea maxLength={500} value={productForm.description} onChange={(event) => setProductForm({ ...productForm, description: event.target.value })} /></label>
           <div className="admin-image-field">
             <div className="admin-image-preview">{productForm.imageDataUrl ? <img src={productForm.imageDataUrl} alt="Prévia do produto" /> : <span>Sem imagem</span>}</div>
@@ -164,7 +217,10 @@ function AdminPage() {
           <div className="admin-form-actions"><button type="button" className="shop-outline-button" onClick={() => setProductForm(null)}>Cancelar</button><button className="shop-primary-button" disabled={busy}>Salvar produto</button></div></form>}
         <div className="admin-product-list">{dashboard.shop.products.filter((product) => product.active).map((product) => <div key={product.id} className="admin-product-row"><div><strong>{product.name}</strong><small>{product.categoryName} · {product.sizes.map((size) => `${size.name}: ${money(size.price)}`).join(" · ") || "sem preço"}</small></div>
           <span className={`availability ${product.available ? "available" : "unavailable"}`}>{product.available ? "Disponível" : "Indisponível"}</span><div className="admin-product-actions"><button type="button" onClick={() => editProduct(product)}>Editar</button><button type="button" disabled={busy} onClick={() => run(() => setAvailabilityFn({ data: { password, id: product.id, available: !product.available } }))}>{product.available ? "Indisponibilizar" : "Disponibilizar"}</button><button type="button" disabled={busy} onClick={() => { if (confirm(`Retirar ${product.name} do cardápio?`)) run(() => archiveProductFn({ data: { password, id: product.id } })); }}>Retirar</button></div></div>)}</div>
+        <div className="admin-extras"><h2>Indisponibilidade temporária</h2><p>Defina um período em que cada produto ficará oculto como indisponível. Deixe os dois campos vazios para remover o período.</p><div className="admin-product-list">{dashboard.shop.products.filter((product) => product.active).map((product) => { const window = availabilityWindows[product.id] ?? { from: "", until: "" }; return <div className="admin-product-row" key={product.id}><strong>{product.name}</strong><label>De<input type="datetime-local" value={window.from} onChange={(event) => setAvailabilityWindows({ ...availabilityWindows, [product.id]: { ...window, from: event.target.value } })} /></label><label>Até<input type="datetime-local" value={window.until} onChange={(event) => setAvailabilityWindows({ ...availabilityWindows, [product.id]: { ...window, until: event.target.value } })} /></label><button type="button" disabled={busy} onClick={() => run(() => setTemporaryAvailabilityFn({ data: { password, id: product.id, from: window.from ? new Date(window.from).toISOString() : null, until: window.until ? new Date(window.until).toISOString() : null } }))}>Salvar período</button></div>; })}</div></div>
         <div className="admin-extras"><h2>Tamanhos e sabores</h2><p>Defina quantos sabores podem ser combinados em cada tamanho.</p><div className="admin-product-list">{dashboard.sizes.filter((size) => size.name !== "Único").map((size) => <div className="admin-product-row" key={size.id}><strong>{size.name}</strong><label>Máximo de sabores<input type="number" min={1} max={4} value={sizeLimits[size.id] ?? size.maxFlavors} onChange={(event) => setSizeLimits({ ...sizeLimits, [size.id]: Number(event.target.value) })} /></label><button type="button" disabled={busy} onClick={() => run(() => saveSizeFn({ data: { password, id: size.id, maxFlavors: sizeLimits[size.id] ?? size.maxFlavors } }))}>Salvar</button></div>)}</div></div>
+        <div className="admin-extras"><h2>Categorias</h2><p>Cadastre, renomeie e ordene as categorias do cardápio.</p><div className="admin-product-list">{dashboard.shop.categories.map((category) => <div className="admin-product-row" key={category.id}><div><strong>{category.name}</strong><small>Posição {category.order ?? 0} · {category.active ? "ativa" : "inativa"}</small></div><div className="admin-product-actions"><button type="button" onClick={() => setCategoryForm({ id: category.id, name: category.name, order: category.order ?? 0 })}>{category.active ? "Editar" : "Reativar"}</button>{category.active && <button type="button" disabled={busy} onClick={() => { if (confirm(`Desativar a categoria ${category.name}?`)) run(() => archiveCategoryFn({ data: { password, id: category.id } })); }}>Desativar</button>}</div></div>)}</div>
+          <form className="admin-editor" onSubmit={submitCategory}><h3>{categoryForm.id ? "Editar categoria" : "Nova categoria"}</h3><div className="admin-form-grid"><label>Nome<input required maxLength={60} value={categoryForm.name} onChange={(event) => setCategoryForm({ ...categoryForm, name: event.target.value })} /></label><label>Ordem<input type="number" min={0} max={999} value={categoryForm.order} onChange={(event) => setCategoryForm({ ...categoryForm, order: Number(event.target.value) })} /></label></div><div className="admin-form-actions"><button type="button" className="shop-outline-button" onClick={() => setCategoryForm({ name: "", order: dashboard.shop.categories.length + 1 })}>Limpar</button><button className="shop-primary-button" disabled={busy}>Salvar categoria</button></div></form></div>
         <div className="admin-extras"><h2>Adicionais</h2><div className="admin-product-list">{dashboard.shop.extras.map((extra) => <div className="admin-product-row" key={extra.id}><div><strong>{extra.name}</strong><small>{money(extra.price)} · {extra.available ? "disponível" : "indisponível"}</small></div><button type="button" onClick={() => setExtraForm({ id: extra.id, name: extra.name, price: String(extra.price).replace(".", ","), available: extra.available })}>Editar</button></div>)}</div>
           <form className="admin-editor" onSubmit={submitExtra}><h3>{extraForm.id ? "Editar adicional" : "Novo adicional"}</h3><div className="admin-form-grid"><label>Nome<input required value={extraForm.name} onChange={(event) => setExtraForm({ ...extraForm, name: event.target.value })} /></label><label>Preço<input required inputMode="decimal" value={extraForm.price} onChange={(event) => setExtraForm({ ...extraForm, price: event.target.value })} /></label></div><label className="admin-check"><input type="checkbox" checked={extraForm.available} onChange={(event) => setExtraForm({ ...extraForm, available: event.target.checked })} /> Disponível</label><button className="shop-primary-button" disabled={busy}>Salvar adicional</button></form></div>
       </section>}
@@ -172,9 +228,15 @@ function AdminPage() {
         <div className="admin-form-grid"><label>Preparo mínimo (minutos)<input type="number" min={0} max={240} value={settings.preparationMinutes} onChange={(event) => setSettings({ ...settings, preparationMinutes: Number(event.target.value) })} /></label><label>Retirada a partir de<input type="time" value={settings.pickupStartsAt ?? ""} onChange={(event) => setSettings({ ...settings, pickupStartsAt: event.target.value || null })} /></label></div>
         <label className="admin-check"><input type="checkbox" checked={settings.paused} onChange={(event) => setSettings({ ...settings, paused: event.target.checked })} /> Pausar novos pedidos manualmente</label>
         <div className="admin-hours-list">{settings.hours.map((hour) => <div key={hour.weekday} className="admin-hours-row"><label className="admin-check"><input type="checkbox" checked={hour.enabled} onChange={(event) => setSettings({ ...settings, hours: settings.hours.map((item) => item.weekday === hour.weekday ? { ...item, enabled: event.target.checked } : item) })} /> {dayNames[hour.weekday]}</label>
-          <label>Abre<input type="time" disabled={!hour.enabled} value={hour.opensAt ?? ""} onChange={(event) => setSettings({ ...settings, hours: settings.hours.map((item) => item.weekday === hour.weekday ? { ...item, opensAt: event.target.value || null } : item) })} /></label><label>Fecha<input type="time" disabled={!hour.enabled} value={hour.closesAt ?? ""} onChange={(event) => setSettings({ ...settings, hours: settings.hours.map((item) => item.weekday === hour.weekday ? { ...item, closesAt: event.target.value || null } : item) })} /></label></div>)}</div>
+          <label>Abre<input type="time" disabled={!hour.enabled} value={hour.opensAt ?? ""} onChange={(event) => setSettings({ ...settings, hours: settings.hours.map((item) => item.weekday === hour.weekday ? { ...item, opensAt: event.target.value || null } : item) })} /></label><label>Fecha<input type="time" disabled={!hour.enabled} value={hour.closesAt ?? ""} onChange={(event) => setSettings({ ...settings, hours: settings.hours.map((item) => item.weekday === hour.weekday ? { ...item, closesAt: event.target.value || null } : item) })} /></label><label>Pausa começa<input type="time" disabled={!hour.enabled} value={hour.pauseStartsAt ?? ""} onChange={(event) => setSettings({ ...settings, hours: settings.hours.map((item) => item.weekday === hour.weekday ? { ...item, pauseStartsAt: event.target.value || null } : item) })} /></label><label>Pausa termina<input type="time" disabled={!hour.enabled} value={hour.pauseEndsAt ?? ""} onChange={(event) => setSettings({ ...settings, hours: settings.hours.map((item) => item.weekday === hour.weekday ? { ...item, pauseEndsAt: event.target.value || null } : item) })} /></label></div>)}</div>
+        <div className="admin-extras"><h3>Datas excepcionais</h3><p>Cadastre feriados, fechamentos ou horários diferentes. As alterações entram em vigor ao salvar os horários.</p><div className="admin-product-list">{(settings.exceptions ?? []).map((entry) => <div className="admin-product-row" key={entry.date}><strong>{new Date(`${entry.date}T12:00:00`).toLocaleDateString("pt-BR")}</strong><span>{entry.enabled ? `${entry.opensAt}–${entry.closesAt}` : "Fechado"}{entry.note ? ` · ${entry.note}` : ""}</span><button type="button" onClick={() => setSettings({ ...settings, exceptions: (settings.exceptions ?? []).filter((item) => item.date !== entry.date) })}>Remover</button></div>)}</div><div className="admin-editor"><div className="admin-form-grid"><label>Data<input type="date" value={exceptionDraft.date} onChange={(event) => setExceptionDraft({ ...exceptionDraft, date: event.target.value })} /></label><label className="admin-check"><input type="checkbox" checked={exceptionDraft.enabled} onChange={(event) => setExceptionDraft({ ...exceptionDraft, enabled: event.target.checked })} /> Abrir nesta data</label><label>Abre<input type="time" disabled={!exceptionDraft.enabled} value={exceptionDraft.opensAt} onChange={(event) => setExceptionDraft({ ...exceptionDraft, opensAt: event.target.value })} /></label><label>Fecha<input type="time" disabled={!exceptionDraft.enabled} value={exceptionDraft.closesAt} onChange={(event) => setExceptionDraft({ ...exceptionDraft, closesAt: event.target.value })} /></label><label>Pausa começa<input type="time" disabled={!exceptionDraft.enabled} value={exceptionDraft.pauseStartsAt} onChange={(event) => setExceptionDraft({ ...exceptionDraft, pauseStartsAt: event.target.value })} /></label><label>Pausa termina<input type="time" disabled={!exceptionDraft.enabled} value={exceptionDraft.pauseEndsAt} onChange={(event) => setExceptionDraft({ ...exceptionDraft, pauseEndsAt: event.target.value })} /></label><label>Observação<input maxLength={120} value={exceptionDraft.note} onChange={(event) => setExceptionDraft({ ...exceptionDraft, note: event.target.value })} /></label></div><button type="button" className="shop-outline-button" onClick={addException}>Adicionar data especial</button></div></div>
         <button className="shop-primary-button" disabled={busy}>Salvar horários</button></form></section>}
-      {tab === "dashboard" && <section className="admin-content"><div className="admin-stats"><div><span>Pedidos recentes</span><strong>{orders.length}</strong></div><div><span>Em andamento</span><strong>{orders.filter((order) => !["concluido", "cancelado"].includes(order.status)).length}</strong></div><div><span>Produtos ativos</span><strong>{dashboard.shop.products.filter((product) => product.active).length}</strong></div><div><span>Faturamento dos concluídos</span><strong>{money(orders.filter((order) => order.status === "concluido").reduce((sum, order) => sum + order.total, 0))}</strong></div></div><p>Resumo dos últimos 100 pedidos registrados no site.</p></section>}
+      {tab === "dashboard" && <section className="admin-content"><form className="admin-editor" onSubmit={submitReport}><h2>Dashboard e relatórios</h2><p>Os valores de faturamento consideram pedidos concluídos no período.</p><div className="admin-form-grid"><label>De<input type="date" required value={reportRange.from} onChange={(event) => setReportRange({ ...reportRange, from: event.target.value })} /></label><label>Até<input type="date" required value={reportRange.to} onChange={(event) => setReportRange({ ...reportRange, to: event.target.value })} /></label></div><button className="shop-primary-button" disabled={busy}>Gerar relatório</button></form>
+        {report && <><div className="admin-stats"><div><span>Pedidos no período</span><strong>{report.summary.orders}</strong></div><div><span>Em andamento</span><strong>{report.summary.in_progress}</strong></div><div><span>Concluídos / cancelados</span><strong>{report.summary.completed} / {report.summary.cancelled}</strong></div><div><span>Faturamento concluído</span><strong>{money(report.summary.revenue)}</strong></div><div><span>Ticket médio</span><strong>{money(report.summary.average_ticket)}</strong></div></div>
+          <div className="admin-extras"><h3>Vendas por dia</h3>{report.daily.length ? report.daily.map((day) => <div className="admin-product-row" key={day.date}><span>{new Date(`${day.date}T12:00:00`).toLocaleDateString("pt-BR")}</span><span>{day.orders} pedidos</span><strong>{money(day.revenue)}</strong><div aria-label={`Faturamento ${money(day.revenue)}`} style={{ height: 8, width: `${Math.max(2, day.revenue / maxDailyRevenue * 100)}%`, background: "var(--shop-accent, #c8783b)", borderRadius: 8 }} /></div>) : <p>Nenhum pedido no período.</p>}</div>
+          <div className="admin-extras"><h3>Formas de pagamento</h3>{report.payments.map((entry) => <div className="admin-product-row" key={entry.payment}><strong>{entry.payment.replaceAll("_", " ")}</strong><span>{entry.orders} pedidos</span><span>{money(entry.revenue)} concluídos</span></div>)}</div>
+          <div className="admin-extras"><h3>Produtos mais pedidos</h3>{report.products.length ? report.products.map((entry) => <div className="admin-product-row" key={entry.name}><strong>{entry.name}</strong><span>{entry.quantity} unidades</span></div>) : <p>Sem itens no período.</p>}</div>
+          <div className="admin-extras"><h3>Horários de maior movimento</h3>{report.busyHours.length ? report.busyHours.map((entry) => <div className="admin-product-row" key={entry.hour}><strong>{entry.hour}</strong><span>{entry.orders} pedidos</span></div>) : <p>Sem pedidos no período.</p>}</div></>}</section>}
     </div>}
   </main>;
 }

@@ -1,4 +1,4 @@
-import type { ShopSettings } from "./shop-types";
+import type { ShopException, ShopSettings } from "./shop-types";
 
 const weekdays = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 
@@ -18,18 +18,25 @@ function localClock(now: Date, timezone: string) {
 }
 
 /** Aberto neste dia da semana e minuto do dia? Considera expediente que passa da meia-noite. */
-function openState(settings: ShopSettings, weekday: number, minute: number) {
+function inInterval(minute: number, start: number, end: number) {
+  return end > start ? minute >= start && minute < end : minute >= start || minute < end;
+}
+
+function openState(settings: ShopSettings, weekday: number, minute: number, exception?: ShopException) {
   const today = settings.hours.find((entry) => entry.weekday === weekday);
   const yesterday = settings.hours.find((entry) => entry.weekday === (weekday + 6) % 7);
-  const todayOpen = minutes(today?.opensAt ?? null);
-  const todayClose = minutes(today?.closesAt ?? null);
+  const todayEnabled = exception ? exception.enabled : Boolean(today?.enabled);
+  const todayOpen = minutes(exception ? exception.opensAt : today?.opensAt ?? null);
+  const todayClose = minutes(exception ? exception.closesAt : today?.closesAt ?? null);
+  const pauseStart = minutes(exception ? exception.pauseStartsAt : today?.pauseStartsAt ?? null);
+  const pauseEnd = minutes(exception ? exception.pauseEndsAt : today?.pauseEndsAt ?? null);
   const yesterdayOpen = minutes(yesterday?.opensAt ?? null);
   const yesterdayClose = minutes(yesterday?.closesAt ?? null);
-  const inToday = Boolean(today?.enabled && todayOpen >= 0 && (
-    todayClose > todayOpen ? minute >= todayOpen && minute < todayClose : minute >= todayOpen
-  ));
-  const fromYesterday = Boolean(yesterday?.enabled && yesterdayClose >= 0 && yesterdayClose < yesterdayOpen && minute < yesterdayClose);
-  return { inToday, fromYesterday };
+  const inPause = pauseStart >= 0 && pauseEnd >= 0 && inInterval(minute, pauseStart, pauseEnd);
+  const inToday = Boolean(todayEnabled && todayOpen >= 0 && todayClose >= 0 &&
+    (todayClose > todayOpen ? minute >= todayOpen && minute < todayClose : minute >= todayOpen) && !inPause);
+  const fromYesterday = Boolean(!exception && yesterday?.enabled && yesterdayClose >= 0 && yesterdayClose < yesterdayOpen && minute < yesterdayClose);
+  return { inToday, fromYesterday, pauseEnd, inPause };
 }
 
 export function storeStatus(settings: ShopSettings, now = new Date()) {
@@ -38,7 +45,9 @@ export function storeStatus(settings: ShopSettings, now = new Date()) {
   if (settings.paused) return { open: false, configured: true, text: "Pedidos pausados pela loja" };
 
   const clock = localClock(now, settings.timezone);
-  const { inToday, fromYesterday } = openState(settings, clock.weekday, clock.minute);
+  const date = localDay(now, settings.timezone);
+  const exception = settings.exceptions?.find((entry) => entry.date === date);
+  const { inToday, fromYesterday, pauseEnd, inPause } = openState(settings, clock.weekday, clock.minute, exception);
   const today = settings.hours.find((entry) => entry.weekday === clock.weekday);
   const yesterday = settings.hours.find((entry) => entry.weekday === (clock.weekday + 6) % 7);
   if (inToday || fromYesterday) {
@@ -47,30 +56,40 @@ export function storeStatus(settings: ShopSettings, now = new Date()) {
     return { open: true, configured: true, text: `Aberto agora · fecha às ${closing?.slice(0, 5)}${pickup}` };
   }
 
+  if (inPause && pauseEnd > clock.minute) return { open: false, configured: true, text: `Fechado para pausa · reabre às ${String(Math.floor(pauseEnd / 60)).padStart(2, "0")}:${String(pauseEnd % 60).padStart(2, "0")}` };
+
   for (let offset = 0; offset < 7; offset++) {
     const day = settings.hours.find((entry) => entry.weekday === (clock.weekday + offset) % 7);
-    if (!day?.enabled || !day.opensAt) continue;
-    if (offset === 0 && minutes(day.opensAt) <= clock.minute) continue;
-    const when = offset === 0 ? "hoje" : offset === 1 ? "amanhã" : weekdays[day.weekday];
-    return { open: false, configured: true, text: `Fechado agora · abre ${when} às ${day.opensAt.slice(0, 5)}` };
+    const candidateDate = localDateOffset(date, offset);
+    const override = settings.exceptions?.find((entry) => entry.date === candidateDate);
+    const enabled = override ? override.enabled : Boolean(day?.enabled);
+    const opensAt = override ? override.opensAt : day?.opensAt;
+    if (!enabled || !opensAt) continue;
+    if (offset === 0 && minutes(opensAt) <= clock.minute) continue;
+    const when = offset === 0 ? "hoje" : offset === 1 ? "amanhã" : weekdays[day?.weekday ?? 0];
+    return { open: false, configured: true, text: `Fechado agora · abre ${when} às ${opensAt.slice(0, 5)}` };
   }
   return { open: false, configured: true, text: "Fechado agora" };
 }
 
 const UNAVAILABLE = "Horário não disponível!";
-const OUT_OF_HOURS_ORDER = "Fora do horário de funcionamento: a loja precisa confirmar esta encomenda.";
 const DAWN_ENDS_AT = 6 * 60; // 00:00–05:59 é madrugada
 
 function localDay(date: Date, timezone: string) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 }
 
-export type PickupCheck = { status: "ok" | "encomenda" | "indisponivel"; message: string };
+function localDateOffset(date: string, offset: number) {
+  const [year = "2000", month = "01", day = "01"] = date.split("-");
+  const next = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day) + offset));
+  return `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, "0")}-${String(next.getUTCDate()).padStart(2, "0")}`;
+}
+
+export type PickupCheck = { status: "ok" | "indisponivel"; message: string };
 
 /**
  * Regra única de retirada agendada (usada no checkout e no servidor):
- * madrugada nunca; dentro do expediente ok; fora do expediente só como
- * encomenda para outro dia, com aviso.
+ * Só aceita horários dentro do expediente e fora de pausas/fechamentos.
  */
 export function checkPickupTime(settings: ShopSettings, pickupAt: Date, now = new Date()): PickupCheck {
   const time = pickupAt.getTime();
@@ -81,8 +100,7 @@ export function checkPickupTime(settings: ShopSettings, pickupAt: Date, now = ne
   if (time > now.getTime() + 30 * 86_400_000) return { status: "indisponivel", message: "Escolha uma retirada dentro de 30 dias." };
   if (localClock(pickupAt, settings.timezone).minute < DAWN_ENDS_AT) return { status: "indisponivel", message: UNAVAILABLE };
   if (storeStatus(settings, pickupAt).open) return { status: "ok", message: "" };
-  if (localDay(pickupAt, settings.timezone) === localDay(now, settings.timezone)) return { status: "indisponivel", message: UNAVAILABLE };
-  return { status: "encomenda", message: OUT_OF_HOURS_ORDER };
+  return { status: "indisponivel", message: UNAVAILABLE };
 }
 
 export type FirstPickup = { at: Date; sameShift: boolean };
@@ -106,7 +124,9 @@ export function firstPickupTime(settings: ShopSettings, now = new Date()): First
     const total = start.minute + step;
     const weekday = (start.weekday + Math.floor(total / 1440)) % 7;
     const minute = total % 1440;
-    const { inToday, fromYesterday } = openState(settings, weekday, minute);
+    const dayOffset = Math.floor(total / 1440);
+    const exception = settings.exceptions?.find((entry) => entry.date === localDateOffset(localDay(new Date(base), settings.timezone), dayOffset));
+    const { inToday, fromYesterday } = openState(settings, weekday, minute, exception);
     if (!inToday && !fromYesterday) { readyAt = null; crossedClosed = true; continue; }
     readyAt ??= step + settings.preparationMinutes;
     const pickupWindowOk = startsAt < 0 || minute >= startsAt || minute < DAWN_ENDS_AT;

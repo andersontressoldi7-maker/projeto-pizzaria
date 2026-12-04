@@ -418,7 +418,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .admin-product-actions button, .admin-product-row > button { color: #f0bd77; font-size: .84rem; font-weight: 800; cursor: pointer; }
 .admin-extras { margin-top: 3rem; }
 .admin-hours-list { display: grid; gap: .7rem; }
-.admin-hours-row { display: grid; grid-template-columns: 1fr 160px 160px; gap: .8rem; align-items: end; padding: .65rem 0; border-bottom: 1px solid #624633; }
+.admin-hours-row { display: grid; grid-template-columns: 1fr repeat(4,minmax(120px,160px)); gap: .8rem; align-items: end; padding: .65rem 0; border-bottom: 1px solid #624633; }
 .admin-stats { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 1rem; }
 .admin-stats > div { display: grid; gap: .6rem; }
 .admin-stats span { color: #cbb298; }

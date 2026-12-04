@@ -17,19 +17,23 @@ export type ShopProduct = {
   group: ShopGroup;
   isPizza: boolean;
   available: boolean;
+  unavailableFrom?: string | null;
+  unavailableUntil?: string | null;
   active: boolean;
   sizes: ShopSize[];
 };
 
-export type ShopCategory = { id: number; name: string; group: ShopGroup };
+export type ShopCategory = { id: number; name: string; group: ShopGroup; order?: number; active?: boolean };
 export type ShopExtra = { id: number; name: string; price: number; available: boolean };
-export type ShopHours = { weekday: number; enabled: boolean; opensAt: string | null; closesAt: string | null };
+export type ShopHours = { weekday: number; enabled: boolean; opensAt: string | null; closesAt: string | null; pauseStartsAt?: string | null; pauseEndsAt?: string | null };
+export type ShopException = { date: string; enabled: boolean; opensAt: string | null; closesAt: string | null; pauseStartsAt: string | null; pauseEndsAt: string | null; note: string };
 export type ShopSettings = {
   preparationMinutes: number;
   pickupStartsAt: string | null;
   paused: boolean;
   timezone: string;
   hours: ShopHours[];
+  exceptions?: ShopException[];
 };
 
 export type ShopData = {

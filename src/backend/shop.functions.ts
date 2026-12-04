@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import {
-  archiveProduct, createPickupOrder, listMyOrders, listOrders, loadShop, saveExtra, saveProduct,
+  archiveCategory, archiveProduct, createPickupOrder, listMyOrders, listOrders, loadOrderReport, loadShop, saveCategory, saveExtra, saveProduct, setTemporaryProductAvailability,
   saveSettings, setProductAvailability, updateOrderStatus,
 } from "./shop.server";
 import { sql } from "./db.server";
@@ -22,6 +22,14 @@ function assertAdmin(value: string) {
 }
 
 export const getShop = createServerFn({ method: "GET" }).handler(async () => loadShop());
+
+export const getOrderReportFn = createServerFn({ method: "POST" })
+  .validator(z.object({ password, from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }))
+  .handler(async ({ data }) => {
+    assertAdmin(data.password);
+    if (data.from > data.to) throw new Error("A data final deve ser igual ou posterior à data inicial.");
+    return loadOrderReport(data.from, data.to);
+  });
 
 export const getAdminDashboard = createServerFn({ method: "POST" })
   .validator(z.object({ password }))
@@ -52,11 +60,35 @@ export const saveProductFn = createServerFn({ method: "POST" })
     return { ok: true as const };
   });
 
+export const saveCategoryFn = createServerFn({ method: "POST" })
+  .validator(z.object({ password, id: z.number().int().positive().optional(), name: z.string().trim().min(1).max(60), order: z.number().int().min(0).max(999) }))
+  .handler(async ({ data }) => {
+    assertAdmin(data.password);
+    await saveCategory(data);
+    return { ok: true as const };
+  });
+
+export const archiveCategoryFn = createServerFn({ method: "POST" })
+  .validator(z.object({ password, id: z.number().int().positive() }))
+  .handler(async ({ data }) => {
+    assertAdmin(data.password);
+    await archiveCategory(data.id);
+    return { ok: true as const };
+  });
+
 export const setAvailabilityFn = createServerFn({ method: "POST" })
   .validator(z.object({ password, id, available: z.boolean() }))
   .handler(async ({ data }) => {
     assertAdmin(data.password);
     await setProductAvailability(data.id, data.available);
+    return { ok: true as const };
+  });
+
+export const setTemporaryAvailabilityFn = createServerFn({ method: "POST" })
+  .validator(z.object({ password, id, from: z.string().datetime().nullable(), until: z.string().datetime().nullable() }))
+  .handler(async ({ data }) => {
+    assertAdmin(data.password);
+    await setTemporaryProductAvailability(data.id, data.from, data.until);
     return { ok: true as const };
   });
 
@@ -76,7 +108,15 @@ export const saveSettingsFn = createServerFn({ method: "POST" })
       weekday: z.number().int().min(0).max(6), enabled: z.boolean(),
       opensAt: z.string().regex(/^\d{2}:\d{2}$/).nullable(),
       closesAt: z.string().regex(/^\d{2}:\d{2}$/).nullable(),
+      pauseStartsAt: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
+      pauseEndsAt: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
     })).length(7),
+    exceptions: z.array(z.object({
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), enabled: z.boolean(),
+      opensAt: z.string().regex(/^\d{2}:\d{2}$/).nullable(), closesAt: z.string().regex(/^\d{2}:\d{2}$/).nullable(),
+      pauseStartsAt: z.string().regex(/^\d{2}:\d{2}$/).nullable(), pauseEndsAt: z.string().regex(/^\d{2}:\d{2}$/).nullable(),
+      note: z.string().max(120),
+    })).max(100),
   }))
   .handler(async ({ data }) => {
     assertAdmin(data.password);
@@ -84,10 +124,15 @@ export const saveSettingsFn = createServerFn({ method: "POST" })
       if (hour.enabled && (!hour.opensAt || !hour.closesAt || hour.opensAt === hour.closesAt)) {
         throw new Error("Informe horários diferentes para cada dia ativo.");
       }
+      if (Boolean(hour.pauseStartsAt) !== Boolean(hour.pauseEndsAt) || hour.pauseStartsAt && hour.pauseStartsAt === hour.pauseEndsAt) throw new Error("Informe horários diferentes para a pausa semanal.");
+    }
+    for (const exception of data.exceptions) {
+      if (exception.enabled && (!exception.opensAt || !exception.closesAt || exception.opensAt === exception.closesAt)) throw new Error("Informe os horários da data especial aberta.");
+      if (Boolean(exception.pauseStartsAt) !== Boolean(exception.pauseEndsAt) || exception.pauseStartsAt && exception.pauseStartsAt === exception.pauseEndsAt) throw new Error("Informe horários diferentes para a pausa especial.");
     }
     await saveSettings({
       preparationMinutes: data.preparationMinutes, pickupStartsAt: data.pickupStartsAt,
-      paused: data.paused, timezone: "America/Sao_Paulo", hours: data.hours,
+      paused: data.paused, timezone: "America/Sao_Paulo", hours: data.hours, exceptions: data.exceptions,
     });
     return { ok: true as const };
   });
